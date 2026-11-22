@@ -1,6 +1,7 @@
 import asyncio
 import html
 import logging
+import os
 import random
 import string
 import time
@@ -13,7 +14,8 @@ from aiogram.types import (
     CallbackQuery,
     LabeledPrice,
     PreCheckoutQuery,
-    BufferedInputFile
+    BufferedInputFile,
+    FSInputFile
 )
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.fsm.context import FSMContext
@@ -68,11 +70,11 @@ async def cb_claim_demo(callback: CallbackQuery):
     user_id = callback.from_user.id
     folder_id = callback.data.split(":", 1)[1]
 
-    # 1. Lifetime demo consumption check
-    already_used = await UserRepository.has_used_demo(user_id)
+    # 1. Lifetime demo consumption check for this specific course
+    already_used = await UserRepository.has_used_demo(user_id, folder_id=folder_id)
     if already_used:
         await callback.answer(
-            "⚠️ You have already consumed your demo plan! Lifetime limit is 1 trial per user. Please upgrade to a paid plan.",
+            "⚠️ You have already consumed your demo trial for this course! You cannot claim it again for this course. Please choose a paid plan.",
             show_alert=True
         )
         return
@@ -125,11 +127,11 @@ async def cb_confirm_demo(callback: CallbackQuery):
     user_id = callback.from_user.id
     folder_id = callback.data.split(":", 1)[1]
 
-    # Re-check lifetime demo lock to prevent concurrency race
-    already_used = await UserRepository.has_used_demo(user_id)
+    # Re-check lifetime demo lock for this course to prevent concurrency race
+    already_used = await UserRepository.has_used_demo(user_id, folder_id=folder_id)
     if already_used:
         await callback.answer(
-            "⚠️ You have already consumed your demo plan! You cannot claim it again.",
+            "⚠️ You have already consumed your demo trial for this course! You cannot claim it again for this course.",
             show_alert=True
         )
         return
@@ -327,7 +329,8 @@ async def cb_pay_upiqr(callback: CallbackQuery):
             user_id=user_id,
             amount_inr=plan["price_inr"],
             pay_ref=pay_ref,
-            title=folder["title"]
+            title=folder["title"],
+            folder_id=folder_id
         )
         qr_image_url = qr_data.get("image_url", "")
         qr_code_id = qr_data.get("id", "")
@@ -425,7 +428,8 @@ async def cb_pay_cards(callback: CallbackQuery):
             user_id=user_id,
             amount_inr=plan["price_inr"],
             pay_ref=pay_ref,
-            title=folder["title"]
+            title=folder["title"],
+            folder_id=folder_id
         )
         short_url = link_data.get("short_url", "")
         link_id = link_data.get("id", "")
@@ -1252,7 +1256,12 @@ async def cb_pay_crypto(callback: CallbackQuery):
         ]
     ])
 
-    sent_msg = await callback.message.reply(text, reply_markup=kb)
+    qr_asset_path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "assets", "crypto_binance_qr.jpg")
+    if os.path.exists(qr_asset_path):
+        photo = FSInputFile(qr_asset_path)
+        sent_msg = await callback.message.reply_photo(photo=photo, caption=text, reply_markup=kb)
+    else:
+        sent_msg = await callback.message.reply(text, reply_markup=kb)
     await PaymentRepository.update_metadata(
         pay_ref,
         {"post_chat_id": sent_msg.chat.id, "post_message_id": sent_msg.message_id}

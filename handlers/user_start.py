@@ -97,7 +97,7 @@ async def cb_folder_view(callback: CallbackQuery):
         f"@{support_user}</blockquote>"
     )
 
-    has_used_demo = await UserRepository.has_used_demo(callback.from_user.id)
+    has_used_demo = await UserRepository.has_used_demo(callback.from_user.id, folder_id=folder_id)
     markup = build_folder_details_keyboard(folder, has_used_demo=has_used_demo)
     banner_file_id = folder.get("banner_file_id")
 

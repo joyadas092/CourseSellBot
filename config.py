@@ -42,6 +42,7 @@ class Settings(BaseSettings):
     RAZORPAY_KEY_ID: str = Field(default="", description="Razorpay Key ID")
     RAZORPAY_KEY_SECRET: str = Field(default="", description="Razorpay Key Secret")
     RAZORPAY_WEBHOOK_SECRET: str = Field(default="", description="Razorpay Webhook Secret")
+    RAZORPAY_CLEAN_QR_ONLY: bool = Field(default=True, description="Crop clean square QR code without branding and merchant name")
 
     # PayPal Gateway
     PAYPAL_CLIENT_ID: str = Field(default="", description="PayPal Client ID")
@@ -49,7 +50,7 @@ class Settings(BaseSettings):
     PAYPAL_MODE: str = Field(default="live", description="PayPal mode: live or sandbox")
 
     # Crypto Wallets
-    CRYPTO_USDT_BEP20: str = Field(default="", description="USDT BEP-20 receiving address")
+    CRYPTO_USDT_BEP20: str = Field(default="0x3F146aBCd4768C26f1256204e60B918d9603F7C2", description="USDT BEP-20 receiving address")
     CRYPTO_TON_ADDRESS: str = Field(default="", description="TON receiving address")
 
     # Manual UPI Gateway

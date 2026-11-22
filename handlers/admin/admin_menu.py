@@ -299,12 +299,14 @@ async def cmd_reset_demo(message: Message):
 
     parts = message.text.strip().split()
     if len(parts) < 2 or not parts[1].isdigit():
-        await message.reply("ℹ️ Usage: <code>/resetdemo &lt;user_id&gt;</code>")
+        await message.reply("ℹ️ Usage: <code>/resetdemo &lt;user_id&gt; [folder_id]</code>\n(If folder_id is omitted, demo access is reset across all courses).")
         return
 
     target_user_id = int(parts[1])
-    await UserRepository.reset_demo(target_user_id)
-    await message.reply(f"✅ Demo usage reset for user <code>{target_user_id}</code>! They can now claim the free demo once again.")
+    folder_id = parts[2].strip() if len(parts) > 2 else None
+    await UserRepository.reset_demo(target_user_id, folder_id=folder_id)
+    scope = f"for course <code>{folder_id}</code>" if folder_id else "for all courses"
+    await message.reply(f"✅ Demo usage reset {scope} for user <code>{target_user_id}</code>! They can now claim the free demo again.")
 
 
 # ==========================================

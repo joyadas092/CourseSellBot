@@ -108,12 +108,6 @@ def build_payment_methods_keyboard(folder_id: str, plan_id: str, plan: Dict[str,
         ],
         [
             InlineKeyboardButton(
-                text=f"💳 Pay with Cards / NetBanking (₹{price_inr})",
-                callback_data=f"pay_cards:{folder_id}:{plan_id}"
-            )
-        ],
-        [
-            InlineKeyboardButton(
                 text=f"⭐ Pay with Telegram Stars ({stars} ⭐️)",
                 callback_data=f"pay_stars:{folder_id}:{plan_id}"
             )
@@ -133,14 +127,6 @@ def build_payment_methods_keyboard(folder_id: str, plan_id: str, plan: Dict[str,
         InlineKeyboardButton(
             text=f"🪙 Pay with Crypto (${price_usd} USDT / TON)",
             callback_data=f"pay_crypto:{folder_id}:{plan_id}"
-        )
-    ])
-
-    # Direct / Manual UPI
-    buttons.append([
-        InlineKeyboardButton(
-            text=f"⚡ Direct UPI Transfer (₹{price_inr})",
-            callback_data=f"pay_manual:{folder_id}:{plan_id}"
         )
     ])
 

@@ -83,17 +83,23 @@ class UserRepository:
         )
 
     @classmethod
-    async def has_used_demo(cls, user_id: int) -> bool:
-        """Check if user has already consumed their lifetime free demo trial."""
+    async def has_used_demo(cls, user_id: int, folder_id: Optional[str] = None) -> bool:
+        """Check if user has already consumed free demo for a specific folder/course."""
         col = cls._collection()
         user = await col.find_one({"user_id": int(user_id)})
         if not user:
+            return False
+        if folder_id:
+            used_folders = user.get("used_demo_folders", [])
+            # Also check legacy single demo_folder_id for backward compatibility
+            if folder_id in used_folders or user.get("demo_folder_id") == folder_id:
+                return True
             return False
         return bool(user.get("has_used_demo", False))
 
     @classmethod
     async def mark_demo_used(cls, user_id: int, folder_id: str) -> bool:
-        """Mark the lifetime demo as consumed for this user."""
+        """Mark demo as consumed for this specific folder/course."""
         col = cls._collection()
         now = datetime.now(timezone.utc)
         result = await col.update_one(
@@ -101,8 +107,10 @@ class UserRepository:
             {
                 "$set": {
                     "has_used_demo": True,
-                    "demo_used_at": now,
-                    "demo_folder_id": folder_id
+                    "demo_used_at": now
+                },
+                "$addToSet": {
+                    "used_demo_folders": folder_id
                 }
             },
             upsert=True
@@ -110,16 +118,28 @@ class UserRepository:
         return result.modified_count > 0 or result.upserted_id is not None
 
     @classmethod
-    async def reset_demo(cls, user_id: int) -> bool:
-        """Reset demo usage for a user (admin capability)."""
+    async def reset_demo(cls, user_id: int, folder_id: Optional[str] = None) -> bool:
+        """Reset demo usage for a user. If folder_id provided, resets only for that course."""
         col = cls._collection()
-        result = await col.update_one(
-            {"user_id": int(user_id)},
-            {
-                "$set": {
-                    "has_used_demo": False,
-                    "demo_reset_at": datetime.now(timezone.utc)
+        now = datetime.now(timezone.utc)
+        if folder_id:
+            result = await col.update_one(
+                {"user_id": int(user_id)},
+                {
+                    "$pull": {"used_demo_folders": folder_id},
+                    "$set": {"demo_reset_at": now}
                 }
-            }
-        )
+            )
+        else:
+            result = await col.update_one(
+                {"user_id": int(user_id)},
+                {
+                    "$set": {
+                        "has_used_demo": False,
+                        "used_demo_folders": [],
+                        "demo_reset_at": now
+                    },
+                    "$unset": {"demo_folder_id": ""}
+                }
+            )
         return result.modified_count > 0

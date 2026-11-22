@@ -38,19 +38,21 @@ class PaymentService:
         return {"Authorization": f"Basic {token}", "Content-Type": "application/json"}
 
     @classmethod
-    async def create_razorpay_upi_qr(cls, user_id: int, amount_inr: float, pay_ref: str, title: str) -> dict:
+    async def create_razorpay_upi_qr(cls, user_id: int, amount_inr: float, pay_ref: str, title: str = "", folder_id: str = "") -> dict:
         """Create a dynamic single-use UPI QR Code via Razorpay API."""
         close_at = int(time.time() + PAYMENT_SESSION_TTL_SECONDS)
+        short_id = folder_id if folder_id else pay_ref[:8]
         payload = {
             "type": "upi_qr",
             "usage": "single_use",
             "fixed_amount": True,
             "payment_amount": int(round(amount_inr * 100)),
             "close_by": close_at,
-            "description": f"Course Access - {title[:30]}",
+            "description": f"Order ID #{short_id}",
             "notes": {
                 "user_id": str(user_id),
                 "pay_ref": pay_ref,
+                "folder_id": str(folder_id),
             },
         }
         headers = await cls._razorpay_auth_header()
@@ -70,14 +72,15 @@ class PaymentService:
                 raise RuntimeError(f"Razorpay UPI-QR error: {resp.status} {body[:300]}")
 
     @classmethod
-    async def create_razorpay_payment_link(cls, user_id: int, amount_inr: float, pay_ref: str, title: str) -> dict:
+    async def create_razorpay_payment_link(cls, user_id: int, amount_inr: float, pay_ref: str, title: str = "", folder_id: str = "") -> dict:
         """Create a hosted checkout payment link on Razorpay."""
         expires_at = int(time.time() + PAYMENT_SESSION_TTL_SECONDS)
+        short_id = folder_id if folder_id else pay_ref[:8]
         payload = {
             "amount": int(round(amount_inr * 100)),
             "currency": "INR",
             "accept_partial": False,
-            "description": f"Course Access - {title[:30]}",
+            "description": f"Order ID #{short_id}",
             "reference_id": f"tg_{user_id}_{pay_ref[:10]}",
             "expire_by": expires_at,
             "notify": {"sms": False, "email": False},
@@ -85,6 +88,7 @@ class PaymentService:
             "notes": {
                 "user_id": str(user_id),
                 "pay_ref": pay_ref,
+                "folder_id": str(folder_id),
             },
         }
         headers = await cls._razorpay_auth_header()
@@ -103,8 +107,48 @@ class PaymentService:
                 raise RuntimeError(f"Razorpay payment-link error: {resp.status} {body[:300]}")
 
     @classmethod
+    def crop_clean_qr(cls, raw_bytes: bytes) -> bytes:
+        """
+        Crops just the clean black & white QR code square from Razorpay's branded poster,
+        removing the header ('Powered by Razorpay'), Merchant Name, and footer.
+        """
+        from PIL import Image
+        import io
+
+        im = Image.open(io.BytesIO(raw_bytes))
+        w, h = im.size
+        gray = im.convert("L")
+        pixels = gray.load()
+
+        y_start, y_end = int(h * 0.35), int(h * 0.68)
+        x_start, x_end = int(w * 0.15), int(w * 0.85)
+
+        min_x, max_x, min_y, max_y = w, 0, h, 0
+        for y in range(y_start, y_end):
+            for x in range(x_start, x_end):
+                if pixels[x, y] < 60:
+                    if x < min_x: min_x = x
+                    if x > max_x: max_x = x
+                    if y < min_y: min_y = y
+                    if y > max_y: max_y = y
+
+        if min_x < max_x and min_y < max_y:
+            pad = 20
+            crop_box = (
+                max(0, min_x - pad),
+                max(0, min_y - pad),
+                min(w, max_x + pad),
+                min(h, max_y + pad)
+            )
+            cropped = im.crop(crop_box)
+            buf = io.BytesIO()
+            cropped.save(buf, format="PNG")
+            return buf.getvalue()
+        return raw_bytes
+
+    @classmethod
     async def download_qr_image_bytes(cls, image_url: str) -> bytes:
-        """Download QR code image from URL into in-memory bytes."""
+        """Download QR code image from URL into in-memory bytes (clean QR cropped if enabled)."""
         if not image_url:
             raise RuntimeError("Missing QR image URL")
         timeout = aiohttp.ClientTimeout(total=20)
@@ -117,7 +161,15 @@ class PaymentService:
                 if resp.status >= 400:
                     body = await resp.text()
                     raise RuntimeError(f"QR download failed: {resp.status} {body[:200]}")
-                return await resp.read()
+                raw_bytes = await resp.read()
+
+        if getattr(settings, "RAZORPAY_CLEAN_QR_ONLY", True):
+            try:
+                return cls.crop_clean_qr(raw_bytes)
+            except Exception as e:
+                logger.warning(f"Could not crop clean QR, falling back to original poster: {e}")
+                return raw_bytes
+        return raw_bytes
 
     @classmethod
     async def get_razorpay_qr(cls, qr_code_id: str) -> dict:
