@@ -10,15 +10,18 @@ def build_admin_main_keyboard() -> InlineKeyboardMarkup:
             InlineKeyboardButton(text="➕ Add New Folder", callback_data="adm_add_folder")
         ],
         [
-            InlineKeyboardButton(text="👥 Active Subscribers", callback_data="adm_subscribers"),
-            InlineKeyboardButton(text="💰 Recent Payments", callback_data="adm_payments")
+            InlineKeyboardButton(text="🎁 Add Combo Plan", callback_data="adm_add_combo"),
+            InlineKeyboardButton(text="👥 Active Subscribers", callback_data="adm_subscribers")
         ],
         [
-            InlineKeyboardButton(text="📢 Broadcast Message", callback_data="adm_broadcast"),
-            InlineKeyboardButton(text="📣 Join Request Promo", callback_data="adm_join_promo")
+            InlineKeyboardButton(text="💰 Recent Payments", callback_data="adm_payments"),
+            InlineKeyboardButton(text="📢 Broadcast Message", callback_data="adm_broadcast")
         ],
         [
-            InlineKeyboardButton(text="⚙️ Bot Header & Settings", callback_data="adm_settings"),
+            InlineKeyboardButton(text="📣 Join Request Promo", callback_data="adm_join_promo"),
+            InlineKeyboardButton(text="⚙️ Bot Header & Settings", callback_data="adm_settings")
+        ],
+        [
             InlineKeyboardButton(text="🧪 Test Payment", callback_data="adm_test_payment")
         ]
     ])
@@ -90,13 +93,15 @@ def build_admin_folders_list(folders: List[Dict[str, Any]]) -> InlineKeyboardMar
 
     for fld in folders:
         status_dot = "🟢" if fld.get("is_active", True) else "🔴"
-        btn_text = f"{status_dot} {fld.get('button_text') or fld.get('title')}"
+        combo_tag = "🎁 " if fld.get("is_combo") else ""
+        btn_text = f"{status_dot} {combo_tag}{fld.get('button_text') or fld.get('title')}"
         keyboard.append([
             InlineKeyboardButton(text=btn_text, callback_data=f"adm_edit_fld:{fld['folder_id']}")
         ])
 
     keyboard.append([
-        InlineKeyboardButton(text="➕ Add New Folder", callback_data="adm_add_folder")
+        InlineKeyboardButton(text="➕ Add New Folder", callback_data="adm_add_folder"),
+        InlineKeyboardButton(text="🎁 Add Combo Plan", callback_data="adm_add_combo")
     ])
     keyboard.append([
         InlineKeyboardButton(text="🔙 Back to Dashboard", callback_data="adm_main_menu")
@@ -105,8 +110,39 @@ def build_admin_folders_list(folders: List[Dict[str, Any]]) -> InlineKeyboardMar
     return InlineKeyboardMarkup(inline_keyboard=keyboard)
 
 
+def build_combo_course_selector_keyboard(
+    courses: List[Dict[str, Any]],
+    selected_ids: List[str],
+    done_callback: str = "combo_pick_done",
+    cancel_callback: str = "adm_folders_list"
+) -> InlineKeyboardMarkup:
+    """Interactive multi-select keyboard to pick existing courses for a Combo Plan."""
+    keyboard: List[List[InlineKeyboardButton]] = []
+    selected_set = set(selected_ids)
+
+    for c in courses:
+        cid = c["folder_id"]
+        checked = "✅" if cid in selected_set else "⬜"
+        title = c.get("title", "Course")
+        keyboard.append([
+            InlineKeyboardButton(
+                text=f"{checked} {title}",
+                callback_data=f"combo_toggle:{cid}"
+            )
+        ])
+
+    keyboard.append([
+        InlineKeyboardButton(
+            text=f"✅ Done ({len(selected_set)} Selected)",
+            callback_data=done_callback
+        ),
+        InlineKeyboardButton(text="❌ Cancel", callback_data=cancel_callback)
+    ])
+    return InlineKeyboardMarkup(inline_keyboard=keyboard)
+
+
 def build_admin_folder_edit_keyboard(folder: Dict[str, Any]) -> InlineKeyboardMarkup:
-    """Editing actions for a specific folder."""
+    """Editing actions for a specific folder or combo plan."""
     folder_id = folder["folder_id"]
     is_active = folder.get("is_active", True)
     toggle_text = "🔴 Deactivate" if is_active else "🟢 Activate"
@@ -114,6 +150,16 @@ def build_admin_folder_edit_keyboard(folder: Dict[str, Any]) -> InlineKeyboardMa
     demo_text = "🎁 2-Min Demo: ON" if has_demo else "🎁 2-Min Demo: OFF"
     width = folder.get("row_width", 2)
     width_text = "📐 Width: Half (2/row)" if width == 2 else "📐 Width: Full (1/row)"
+    is_combo = folder.get("is_combo", False)
+
+    target_btn = (
+        InlineKeyboardButton(
+            text=f"📦 Included Courses ({len(folder.get('combo_folder_ids', []))})",
+            callback_data=f"adm_combo_courses:{folder_id}"
+        )
+        if is_combo
+        else InlineKeyboardButton(text="🆔 Set Channel/Group ID", callback_data=f"adm_fld_chat:{folder_id}")
+    )
 
     return InlineKeyboardMarkup(inline_keyboard=[
         [
@@ -125,7 +171,7 @@ def build_admin_folder_edit_keyboard(folder: Dict[str, Any]) -> InlineKeyboardMa
             InlineKeyboardButton(text="🖼️ Set / Change Banner", callback_data=f"adm_fld_banner:{folder_id}")
         ],
         [
-            InlineKeyboardButton(text="🆔 Set Channel/Group ID", callback_data=f"adm_fld_chat:{folder_id}"),
+            target_btn,
             InlineKeyboardButton(text="🎬 Set Preview Link (Optional)", callback_data=f"adm_fld_demo:{folder_id}")
         ],
         [

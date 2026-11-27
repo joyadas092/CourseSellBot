@@ -30,7 +30,8 @@ class SubscriptionRepository:
         username: Optional[str] = None,
         full_name: Optional[str] = None,
         is_demo: bool = False,
-        duration_seconds: Optional[int] = None
+        duration_seconds: Optional[int] = None,
+        combo_title: Optional[str] = None
     ) -> Dict[str, Any]:
         """Create a new subscription record for a paid user or demo user (strictly idempotent on pay_ref)."""
         col = cls._collection()
@@ -67,6 +68,7 @@ class SubscriptionRepository:
             "pay_ref": pay_ref,
             "status": "active",  # Starts active upon payment or demo activation
             "is_demo": bool(is_demo),
+            "combo_title": combo_title,
             "duration_seconds": duration_seconds or (120 if is_demo else None),
             "invite_link": None,
             "invite_used": False,

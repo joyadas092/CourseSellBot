@@ -9,7 +9,8 @@ from database.repositories.folder_repo import FolderRepository
 from keyboards.admin_kb import (
     build_admin_folders_list,
     build_admin_folder_edit_keyboard,
-    build_admin_plans_keyboard
+    build_admin_plans_keyboard,
+    build_combo_course_selector_keyboard
 )
 
 logger = logging.getLogger(__name__)
@@ -43,6 +44,19 @@ class AddPlanStates(StatesGroup):
     waiting_for_label = State()
     waiting_for_days = State()
     waiting_for_price = State()
+
+
+class AddComboStates(StatesGroup):
+    waiting_for_title = State()
+    waiting_for_btn_text = State()
+    waiting_for_width = State()
+    waiting_for_desc = State()
+    selecting_courses = State()
+    waiting_for_banner = State()
+
+
+class EditComboStates(StatesGroup):
+    selecting_courses = State()
 
 
 # ==========================================
@@ -216,12 +230,20 @@ async def cb_adm_edit_fld(callback: CallbackQuery, state: FSMContext):
     status_str = "🟢 Active" if folder.get("is_active", True) else "🔴 Inactive"
     plans_count = len(folder.get("plans", []))
 
+    if folder.get("is_combo"):
+        combo_ids = folder.get("combo_folder_ids", [])
+        all_courses = {c["folder_id"]: c.get("title", c["folder_id"]) for c in await FolderRepository.get_non_combo_folders()}
+        included_names = ", ".join(all_courses.get(cid, cid) for cid in combo_ids) or "None selected"
+        target_line = f"• <b>Type:</b> 🎁 Combo Plan ({len(combo_ids)} courses)\n• <b>Included:</b> <i>{included_names}</i>"
+    else:
+        target_line = f"• <b>Target Chat ID:</b> <code>{folder.get('target_chat_id')}</code>"
+
     text = (
         f"📁 <b>Editing: {folder['title']}</b>\n\n"
         f"• <b>Status:</b> {status_str}\n"
         f"• <b>Button Label:</b> <code>{folder.get('button_text')}</code>\n"
         f"• <b>Layout:</b> {'Full Row (1/row)' if folder.get('row_width') == 1 else 'Half Row (2/row)'}\n"
-        f"• <b>Target Chat ID:</b> <code>{folder.get('target_chat_id')}</code>\n"
+        f"{target_line}\n"
         f"• <b>Pricing Plans:</b> {plans_count} active\n\n"
         "Select an item to edit below:"
     )
@@ -530,3 +552,186 @@ async def process_plan_price(message: Message, state: FSMContext):
         f"✅ <b>Pricing Plan Added:</b> {label} ({days} Days - ₹{price})!",
         reply_markup=build_admin_plans_keyboard(folder)
     )
+
+
+# ==========================================
+# Combo Plan Wizard & Course Selector
+# ==========================================
+
+@router.callback_query(F.data == "adm_add_combo")
+async def cb_adm_add_combo(callback: CallbackQuery, state: FSMContext):
+    if not is_admin(callback.from_user.id):
+        await callback.answer("Unauthorized", show_alert=True)
+        return
+
+    courses = await FolderRepository.get_non_combo_folders()
+    if not courses:
+        await callback.answer("Please create at least 1 regular course first before creating a Combo Plan.", show_alert=True)
+        return
+
+    await state.clear()
+    await state.set_state(AddComboStates.waiting_for_title)
+    await callback.message.reply(
+        "🎁 <b>Create New Combo Plan (Step 1/6)</b>\n\n"
+        "Enter the <b>Combo Plan Title</b> (e.g. <code>9 Group Combo</code> or <code>All-in-One VIP Bundle</code>):"
+    )
+    await callback.answer()
+
+
+@router.message(AddComboStates.waiting_for_title)
+async def process_combo_title(message: Message, state: FSMContext):
+    await state.update_data(title=message.text.strip())
+    await state.set_state(AddComboStates.waiting_for_btn_text)
+    await message.reply(
+        "🏷️ <b>Combo Button Text (Step 2/6)</b>\n\n"
+        "Enter the exact text for the catalog button:\n"
+        "<i>Example:</i> <code>🍆💦 9 group combo ₹69</code>"
+    )
+
+
+@router.message(AddComboStates.waiting_for_btn_text)
+async def process_combo_btn(message: Message, state: FSMContext):
+    await state.update_data(button_text=message.text.strip())
+    await state.set_state(AddComboStates.waiting_for_width)
+    await message.reply(
+        "📐 <b>Button Layout Width (Step 3/6)</b>\n\n"
+        "• Reply <b>1</b> for Full Row (Recommended for Combo Plans)\n"
+        "• Reply <b>2</b> for Half Row (2 buttons side-by-side)"
+    )
+
+
+@router.message(AddComboStates.waiting_for_width)
+async def process_combo_width(message: Message, state: FSMContext):
+    row_width = 2 if message.text.strip() == "2" else 1
+    await state.update_data(row_width=row_width)
+    await state.set_state(AddComboStates.waiting_for_desc)
+    await message.reply(
+        "📝 <b>Combo Description (Step 4/6)</b>\n\n"
+        "Send the details for this combo (supports HTML formatting):"
+    )
+
+
+@router.message(AddComboStates.waiting_for_desc)
+async def process_combo_desc(message: Message, state: FSMContext):
+    desc = message.html_text or message.text
+    courses = await FolderRepository.get_non_combo_folders()
+    await state.update_data(description=desc, selected_ids=[])
+    await state.set_state(AddComboStates.selecting_courses)
+    kb = build_combo_course_selector_keyboard(courses, [])
+    await message.reply(
+        "📦 <b>Select Courses to Include in Combo (Step 5/6)</b>\n\n"
+        "Tap the courses below to include/exclude them, then tap <b>✅ Done</b>:",
+        reply_markup=kb
+    )
+
+
+@router.callback_query(F.data.startswith("adm_combo_courses:"))
+async def cb_adm_combo_courses(callback: CallbackQuery, state: FSMContext):
+    if not is_admin(callback.from_user.id):
+        await callback.answer("Unauthorized", show_alert=True)
+        return
+    folder_id = callback.data.split(":", 1)[1]
+    folder = await FolderRepository.get_folder(folder_id)
+    if not folder:
+        await callback.answer("Combo not found.", show_alert=True)
+        return
+
+    courses = await FolderRepository.get_non_combo_folders()
+    selected = list(folder.get("combo_folder_ids", []))
+    await state.set_state(EditComboStates.selecting_courses)
+    await state.update_data(editing_combo_id=folder_id, selected_ids=selected)
+    kb = build_combo_course_selector_keyboard(
+        courses,
+        selected,
+        done_callback="combo_pick_done",
+        cancel_callback=f"adm_edit_fld:{folder_id}"
+    )
+    await callback.message.edit_text(
+        f"📦 <b>Edit Included Courses for: {folder['title']}</b>\n\n"
+        "Tap courses to toggle selection, then tap <b>✅ Done</b>:",
+        reply_markup=kb
+    )
+    await callback.answer()
+
+
+@router.callback_query(F.data.startswith("combo_toggle:"))
+async def cb_combo_toggle(callback: CallbackQuery, state: FSMContext):
+    cid = callback.data.split(":", 1)[1]
+    data = await state.get_data()
+    selected = list(data.get("selected_ids", []))
+    if cid in selected:
+        selected.remove(cid)
+    else:
+        selected.append(cid)
+    await state.update_data(selected_ids=selected)
+
+    courses = await FolderRepository.get_non_combo_folders()
+    editing_id = data.get("editing_combo_id")
+    cancel_cb = f"adm_edit_fld:{editing_id}" if editing_id else "adm_folders_list"
+    kb = build_combo_course_selector_keyboard(courses, selected, cancel_callback=cancel_cb)
+    await callback.message.edit_reply_markup(reply_markup=kb)
+    await callback.answer()
+
+
+@router.callback_query(F.data == "combo_pick_done")
+async def cb_combo_pick_done(callback: CallbackQuery, state: FSMContext):
+    data = await state.get_data()
+    selected = data.get("selected_ids", [])
+    if not selected:
+        await callback.answer("⚠️ Please select at least 1 course for the combo!", show_alert=True)
+        return
+
+    editing_id = data.get("editing_combo_id")
+    if editing_id:
+        await FolderRepository.update_folder(editing_id, {"combo_folder_ids": selected})
+        await state.clear()
+        folder = await FolderRepository.get_folder(editing_id)
+        await callback.message.edit_text(
+            f"✅ <b>Combo courses updated!</b> ({len(selected)} courses included)",
+            reply_markup=build_admin_folder_edit_keyboard(folder)
+        )
+        await callback.answer("Saved!")
+        return
+
+    await state.set_state(AddComboStates.waiting_for_banner)
+    await callback.message.reply(
+        f"✅ Selected <b>{len(selected)}</b> courses!\n\n"
+        "🖼️ <b>Combo Banner Photo (Step 6/6)</b>\n"
+        "Send a photo for this combo, or reply <b>skip</b>:"
+    )
+    await callback.answer()
+
+
+@router.message(AddComboStates.waiting_for_banner)
+async def process_combo_banner(message: Message, state: FSMContext):
+    banner_file_id = None
+    if message.photo:
+        banner_file_id = message.photo[-1].file_id
+    elif message.text and message.text.strip().lower() != "skip":
+        banner_file_id = message.text.strip()
+
+    data = await state.get_data()
+    await state.clear()
+
+    combo_ids = data.get("selected_ids", [])
+    folder = await FolderRepository.create_folder(
+        title=data["title"],
+        button_text=data["button_text"],
+        description=data["description"],
+        target_chat_id=0,
+        banner_file_id=banner_file_id,
+        row_width=data.get("row_width", 1),
+        is_combo=True,
+        combo_folder_ids=combo_ids,
+        has_demo=False  # Free demo disabled by default for Combo Plans
+    )
+
+    text = (
+        f"✅ <b>Combo Plan Created Successfully!</b>\n\n"
+        f"• <b>Title:</b> {folder['title']}\n"
+        f"• <b>Button:</b> {folder['button_text']}\n"
+        f"• <b>Included Courses:</b> {len(combo_ids)}\n"
+        f"• <b>2-Min Demo:</b> OFF (Default for Combo)\n\n"
+        "Use <b>💵 Manage Pricing Plans</b> below to customize the combo's pricing tiers!"
+    )
+    await message.reply(text, reply_markup=build_admin_folder_edit_keyboard(folder))

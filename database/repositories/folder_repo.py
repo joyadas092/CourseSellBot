@@ -19,14 +19,17 @@ class FolderRepository:
         title: str,
         button_text: str,
         description: str,
-        target_chat_id: int,
+        target_chat_id: int = 0,
         demo_url: Optional[str] = None,
         banner_file_id: Optional[str] = None,
         row_width: int = 2,
         plans: Optional[List[Dict[str, Any]]] = None,
-        order_index: Optional[int] = None
+        order_index: Optional[int] = None,
+        is_combo: bool = False,
+        combo_folder_ids: Optional[List[str]] = None,
+        has_demo: Optional[bool] = None
     ) -> Dict[str, Any]:
-        """Create a new course/folder."""
+        """Create a new course/folder or combo plan."""
         col = cls._collection()
         folder_id = f"fld_{uuid.uuid4().hex[:8]}"
 
@@ -42,6 +45,9 @@ class FolderRepository:
                 {"plan_id": "3m", "label": "3 Months", "days": 90, "price_inr": 199, "stars": 150, "price_usd": 3.99}
             ]
 
+        if has_demo is None:
+            has_demo = not is_combo
+
         doc = {
             "folder_id": folder_id,
             "title": title.strip(),
@@ -49,9 +55,11 @@ class FolderRepository:
             "description": description.strip(),
             "demo_url": demo_url.strip() if demo_url else None,
             "banner_file_id": banner_file_id,
-            "target_chat_id": int(target_chat_id),
+            "target_chat_id": int(target_chat_id) if target_chat_id else 0,
+            "is_combo": bool(is_combo),
+            "combo_folder_ids": list(combo_folder_ids) if combo_folder_ids else [],
             "is_active": True,
-            "has_demo": True,
+            "has_demo": bool(has_demo),
             "row_width": int(row_width) if row_width in [1, 2] else 2,
             "plans": plans,
             "order_index": order_index,
@@ -61,6 +69,13 @@ class FolderRepository:
 
         await col.insert_one(doc)
         return doc
+
+    @classmethod
+    async def get_non_combo_folders(cls) -> List[Dict[str, Any]]:
+        """Retrieve all regular (non-combo) course folders sorted by order_index."""
+        col = cls._collection()
+        cursor = col.find({"is_combo": {"$ne": True}}).sort("order_index", 1)
+        return await cursor.to_list(length=500)
 
     @classmethod
     async def get_folder(cls, folder_id: str) -> Optional[Dict[str, Any]]:

@@ -1,6 +1,25 @@
 from typing import List, Dict, Any
-from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
+from aiogram.types import (
+    InlineKeyboardMarkup,
+    InlineKeyboardButton,
+    ReplyKeyboardMarkup,
+    KeyboardButton
+)
 from config import settings
+
+
+def build_main_reply_keyboard() -> ReplyKeyboardMarkup:
+    """Persistent bottom reply keyboard with Product List and My Orders."""
+    return ReplyKeyboardMarkup(
+        keyboard=[
+            [
+                KeyboardButton(text="Product List"),
+                KeyboardButton(text="My Orders")
+            ]
+        ],
+        resize_keyboard=True,
+        is_persistent=True
+    )
 
 
 def build_catalog_keyboard(folders: List[Dict[str, Any]]) -> InlineKeyboardMarkup:

@@ -795,71 +795,99 @@ async def activate_access_for_user(
     full_name: str = None
 ):
     """
-    Activates the subscription and creates a unique single-use invite link (creates_join_request=True).
-    This strictly restricts entry to this user only!
+    Activates the subscription (for a single course or a multi-course Combo Plan)
+    and creates unique single-use invite links (creates_join_request=True).
     """
     folder_id = folder["folder_id"]
     folder_title = folder["title"]
-    target_chat_id = folder["target_chat_id"]
     plan_id = plan.get("plan_id", "default")
     plan_label = plan.get("label", "Access")
     days = int(plan.get("days", 30))
+    is_combo = bool(folder.get("is_combo"))
 
-    # 1. Create or extend subscription in DB
-    sub = await SubscriptionRepository.create_subscription(
-        user_id=user_id,
-        folder_id=folder_id,
-        folder_title=folder_title,
-        target_chat_id=target_chat_id,
-        plan_id=plan_id,
-        plan_label=plan_label,
-        days=days,
-        amount=amount,
-        currency=currency,
-        gateway=gateway,
-        pay_ref=pay_ref,
-        username=username,
-        full_name=full_name
-    )
-    sub_id = sub["subscription_id"]
+    # Resolve target courses uniformly (1 for regular folder, N for combo folder)
+    target_courses = []
+    if is_combo:
+        for cid in folder.get("combo_folder_ids", []):
+            cf = await FolderRepository.get_folder(cid)
+            if cf and cf.get("target_chat_id") and cf.get("target_chat_id") != -1000000000000:
+                target_courses.append(cf)
+    else:
+        target_courses.append(folder)
 
-    # 2. Record spend in user repository
+    # Record spend in user repository once per order
     await UserRepository.record_purchase(user_id, amount_inr=amount if currency == "INR" else 0)
 
-    # 3. Generate unique restricted invite link (creates_join_request=True) if not already generated
-    invite_link = sub.get("invite_link")
-    if not invite_link:
-        try:
-            invite_link = await InviteService.generate_user_invite_link(
-                bot=bot,
-                chat_id=target_chat_id,
-                user_id=user_id,
-                subscription_id=sub_id
-            )
-        except Exception as e:
-            logger.error(f"Failed to generate invite link for chat {target_chat_id}: {e}")
+    generated_links = []  # List of (course_title, invite_link)
+    valid_until = None
 
-    valid_until = sub["valid_until"]
-    valid_str = valid_until.strftime("%d %b %Y, %H:%M UTC") if isinstance(valid_until, datetime) else str(valid_until)
+    for idx, course in enumerate(target_courses):
+        c_id = course["folder_id"]
+        c_title = course["title"]
+        c_chat_id = course["target_chat_id"]
+        sub_pay_ref = f"{pay_ref}_{idx}" if is_combo else pay_ref
 
-    # 4. Deliver invite link to user
+        sub = await SubscriptionRepository.create_subscription(
+            user_id=user_id,
+            folder_id=c_id,
+            folder_title=c_title,
+            target_chat_id=c_chat_id,
+            plan_id=plan_id,
+            plan_label=plan_label,
+            days=days,
+            amount=amount,
+            currency=currency,
+            gateway=gateway,
+            pay_ref=sub_pay_ref,
+            username=username,
+            full_name=full_name,
+            combo_title=folder_title if is_combo else None
+        )
+        valid_until = sub["valid_until"]
+        sub_id = sub["subscription_id"]
+
+        invite_link = sub.get("invite_link")
+        if not invite_link and c_chat_id and c_chat_id != -1000000000000:
+            try:
+                invite_link = await InviteService.generate_user_invite_link(
+                    bot=bot,
+                    chat_id=c_chat_id,
+                    user_id=user_id,
+                    subscription_id=sub_id
+                )
+            except Exception as e:
+                logger.error(f"Failed to generate invite link for chat {c_chat_id}: {e}")
+
+        if invite_link:
+            generated_links.append((c_title, invite_link))
+
+    valid_str = valid_until.strftime("%d %b %Y, %H:%M UTC") if isinstance(valid_until, datetime) else str(valid_until or "N/A")
+
+    # 4. Deliver invite link(s) to user
     from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
-    if invite_link:
-        join_kb = InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(text="🚀 Join Private Channel Now", url=invite_link)],
-            [InlineKeyboardButton(text="💬 Support", url=f"https://t.me/{settings.SUPPORT_USERNAME}")]
-        ])
+    if generated_links:
+        kb_rows = [
+            [InlineKeyboardButton(text=f"🚀 Join {c_title[:28]}" if is_combo else "🚀 Join Private Channel Now", url=link)]
+            for c_title, link in generated_links
+        ]
+        kb_rows.append([InlineKeyboardButton(text="💬 Support", url=f"https://t.me/{settings.SUPPORT_USERNAME}")])
+        join_kb = InlineKeyboardMarkup(inline_keyboard=kb_rows)
+
+        links_block = "\n".join(
+            f"• <b>{html.escape(c_title)}:</b> <a href=\"{link}\">🔗 Join Link</a>"
+            for c_title, link in generated_links
+        ) if is_combo else f"<a href=\"{generated_links[0][1]}\">🔗 Direct Join Link</a>"
+
         msg_text = (
             f"🎉 <b>Payment Successful! Access Granted</b>\n\n"
-            f"📦 <b>Course:</b> {folder_title}\n"
-            f"💎 <b>Plan:</b> {plan_label} ({days} Days)\n"
+            f"📦 <b>{'Combo Bundle' if is_combo else 'Course'}:</b> {html.escape(folder_title)}\n"
+            f"💎 <b>Plan:</b> {html.escape(plan_label)} ({days} Days)\n"
             f"⏳ <b>Valid Until:</b> <code>{valid_str}</code>\n\n"
-            f"👇 <b>Click the button below to join the private channel:</b>\n"
-            f"<a href=\"{invite_link}\">🔗 Direct Join Link</a>\n\n"
+            f"👇 <b>Click below to join your private channel{'s' if is_combo else ''}:</b>\n"
+            f"{links_block}\n\n"
             f"⚠️ <b>IMPORTANT SECURITY NOTE:</b>\n"
-            f"This invite link is strictly tied to your account (ID: <code>{user_id}</code>). "
-            "After you join, it will expire automatically. If anyone else attempts to join with this link, "
-            "their request will be rejected and reported to you."
+            f"Your invite link{'s are' if is_combo else ' is'} strictly tied to your account (ID: <code>{user_id}</code>). "
+            "After you join, links expire automatically."
         )
     else:
         join_kb = InlineKeyboardMarkup(inline_keyboard=[
@@ -867,23 +895,24 @@ async def activate_access_for_user(
         ])
         msg_text = (
             f"🎉 <b>Payment Successful!</b>\n\n"
-            f"You have purchased <b>{plan_label}</b> for <b>{folder_title}</b>.\n"
-            "⚠️ The bot encountered an issue creating an automated invite link. "
+            f"You have purchased <b>{html.escape(plan_label)}</b> for <b>{html.escape(folder_title)}</b>.\n"
+            "⚠️ The bot encountered an issue creating automated invite links. "
             f"Please message @{settings.SUPPORT_USERNAME} with reference: <code>{pay_ref}</code> to be added manually."
         )
 
     try:
-        await bot.send_message(chat_id=user_id, text=msg_text, reply_markup=join_kb)
+        await bot.send_message(chat_id=user_id, text=msg_text, reply_markup=join_kb, disable_web_page_preview=True)
     except Exception as e:
         logger.error(f"Failed to send confirmation to user {user_id}: {e}")
 
     # 5. Notify Log Channel & Superadmins
+    alert_title = f"{folder_title} (Combo: {len(target_courses)} courses)" if is_combo else folder_title
     await send_admin_subscription_alert(
         bot=bot,
         user_id=user_id,
         username=username,
         full_name=full_name,
-        folder_title=folder_title,
+        folder_title=alert_title,
         plan_label=plan_label,
         days=days,
         amount=amount,

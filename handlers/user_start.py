@@ -1,12 +1,22 @@
 import logging
 from aiogram import Router, F
-from aiogram.types import Message, CallbackQuery, InputMediaPhoto
+from aiogram.types import (
+    Message,
+    CallbackQuery,
+    InputMediaPhoto,
+    InlineKeyboardMarkup,
+    InlineKeyboardButton
+)
 from aiogram.filters import CommandStart, Command
 from database.repositories.user_repo import UserRepository
 from database.repositories.folder_repo import FolderRepository
 from database.repositories.settings_repo import SettingsRepository
 from database.repositories.subscription_repo import SubscriptionRepository
-from keyboards.user_kb import build_catalog_keyboard, build_folder_details_keyboard
+from keyboards.user_kb import (
+    build_catalog_keyboard,
+    build_folder_details_keyboard,
+    build_main_reply_keyboard
+)
 
 logger = logging.getLogger(__name__)
 
@@ -61,7 +71,24 @@ async def cmd_start(message: Message):
             username=from_user.username,
             full_name=from_user.full_name
         )
+    # Attach persistent bottom reply keyboard (Product List | My Orders)
+    await message.answer(
+        "👋 <b>Welcome!</b> Use the menu below anytime.",
+        reply_markup=build_main_reply_keyboard()
+    )
     await render_catalog_view(target=message, user_id=from_user.id)
+
+
+@router.message(F.text == "Product List")
+async def msg_product_list(message: Message):
+    """Handle persistent 'Product List' reply keyboard button."""
+    if message.from_user:
+        await UserRepository.get_or_create(
+            user_id=message.from_user.id,
+            username=message.from_user.username,
+            full_name=message.from_user.full_name
+        )
+    await render_catalog_view(target=message, user_id=message.from_user.id)
 
 
 @router.callback_query(F.data == "back_catalog")
@@ -147,29 +174,74 @@ async def cb_folder_view(callback: CallbackQuery):
     await callback.answer()
 
 
-@router.callback_query(F.data == "my_subscriptions")
-async def cb_my_subscriptions(callback: CallbackQuery):
-    """Display user's active subscriptions and validity dates."""
-    user_id = callback.from_user.id
+async def render_my_orders(target: Message | CallbackQuery, user_id: int):
+    """Shared helper to display user's orders / subscriptions in clean format."""
     subs = await SubscriptionRepository.list_by_user(user_id)
+    back_kb = InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="⬅️ Back to Menu", callback_data="back_catalog")]
+    ])
 
     if not subs:
-        await callback.answer("You don't have any active subscriptions yet.", show_alert=True)
+        empty_text = "📦 <b>My Orders</b>\n\nYou don't have any orders or subscriptions yet."
+        if isinstance(target, CallbackQuery):
+            await target.answer("You don't have any orders yet.", show_alert=True)
+        else:
+            await target.reply(empty_text, reply_markup=back_kb)
         return
 
-    lines = ["<b>📋 Your Active Subscriptions:</b>\n"]
+    lines = ["📦 <b>My Orders</b>\n"]
+    # Group combo sub-entries by base pay_ref if present so combo orders show cleanly once
+    seen_orders = set()
+    order_idx = 0
     for s in subs:
-        valid_dt = s.get("valid_until")
-        valid_str = valid_dt.strftime("%d %b %Y, %H:%M UTC") if valid_dt else "Never"
-        status_emoji = "🟢 Active" if s.get("status") == "active" else "🔴 Expired"
-        lines.append(
-            f"• <b>{s.get('folder_title')}</b> ({s.get('plan_label')})\n"
-            f"  Status: {status_emoji}\n"
-            f"  Valid until: <code>{valid_str}</code>\n"
-        )
+        pay_ref = s.get("pay_ref", "")
+        combo_title = s.get("combo_title")
+        if combo_title and pay_ref:
+            base_ref = pay_ref.rsplit("_", 1)[0]
+            if base_ref in seen_orders:
+                continue
+            seen_orders.add(base_ref)
+            display_title = combo_title
+        else:
+            display_title = s.get("folder_title", "Plan")
 
-    await callback.message.reply("\n".join(lines))
-    await callback.answer()
+        order_idx += 1
+        amount = s.get("amount", 0)
+        currency = s.get("currency", "INR")
+        price_str = f"₹{int(amount) if float(amount).is_integer() else amount}" if currency == "INR" else f"{amount} {currency}"
+        created_dt = s.get("created_at")
+        date_str = created_dt.strftime("%d-%m-%Y") if created_dt else "N/A"
+        status_raw = s.get("status", "active")
+        status_str = "DELIVERED (Active)" if status_raw == "active" else "EXPIRED"
+
+        lines.append(
+            f"{order_idx}. 🎉 <b>{display_title}</b>\n"
+            f"  Plan: {s.get('plan_label', 'Access')}\n"
+            f"  Price: {price_str}\n"
+            f"  Status: {status_str}\n"
+            f"  Date: {date_str}\n"
+        )
+        if order_idx >= 15:
+            break
+
+    text = "\n".join(lines)
+    if isinstance(target, CallbackQuery):
+        await target.message.reply(text, reply_markup=back_kb)
+        await target.answer()
+    else:
+        await target.reply(text, reply_markup=back_kb)
+
+
+@router.message(F.text == "My Orders")
+async def msg_my_orders(message: Message):
+    """Handle persistent 'My Orders' reply keyboard button."""
+    await render_my_orders(target=message, user_id=message.from_user.id)
+
+
+@router.callback_query(F.data == "my_subscriptions")
+async def cb_my_subscriptions(callback: CallbackQuery):
+    """Display user's active subscriptions and orders."""
+    await render_my_orders(target=callback, user_id=callback.from_user.id)
 
 
 @router.message(Command("privacy"))
