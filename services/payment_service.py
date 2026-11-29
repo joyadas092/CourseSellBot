@@ -109,8 +109,10 @@ class PaymentService:
     @classmethod
     def crop_clean_qr(cls, raw_bytes: bytes) -> bytes:
         """
-        Crops just the clean black & white QR code square from Razorpay's branded poster,
-        removing the header ('Powered by Razorpay'), Merchant Name, and footer.
+        Crops just the clean QR code square from Razorpay's branded poster image,
+        removing the header (Razorpay logo), merchant name, footer text, and app logos.
+        Uses a wide vertical scan range to robustly detect the QR square regardless of
+        poster dimensions.
         """
         from PIL import Image
         import io
@@ -120,31 +122,45 @@ class PaymentService:
         gray = im.convert("L")
         pixels = gray.load()
 
-        y_start, y_end = int(h * 0.35), int(h * 0.68)
-        x_start, x_end = int(w * 0.15), int(w * 0.85)
+        # Razorpay poster: QR code is roughly in the middle-to-lower-middle section.
+        # Merchant name appears below the QR, so we limit y_end to ~65% to avoid it.
+        # We scan a wider horizontal band (10%–90%) to catch the full QR.
+        y_start = int(h * 0.20)   # skip top header / Razorpay branding
+        y_end   = int(h * 0.70)   # stop before merchant name & "SCAN & PAY" text
+        x_start = int(w * 0.08)
+        x_end   = int(w * 0.92)
 
         min_x, max_x, min_y, max_y = w, 0, h, 0
-        for y in range(y_start, y_end):
-            for x in range(x_start, x_end):
-                if pixels[x, y] < 60:
+        # Sample every 2nd pixel for speed while remaining accurate
+        for y in range(y_start, y_end, 2):
+            for x in range(x_start, x_end, 2):
+                if pixels[x, y] < 50:   # dark pixel threshold
                     if x < min_x: min_x = x
                     if x > max_x: max_x = x
                     if y < min_y: min_y = y
                     if y > max_y: max_y = y
 
         if min_x < max_x and min_y < max_y:
-            pad = 20
+            # Keep the crop square (equal width and height) to avoid distortion
+            side = max(max_x - min_x, max_y - min_y)
+            cx = (min_x + max_x) // 2
+            cy = (min_y + max_y) // 2
+            pad = 28
             crop_box = (
-                max(0, min_x - pad),
-                max(0, min_y - pad),
-                min(w, max_x + pad),
-                min(h, max_y + pad)
+                max(0, cx - side // 2 - pad),
+                max(0, cy - side // 2 - pad),
+                min(w, cx + side // 2 + pad),
+                min(h, cy + side // 2 + pad),
             )
             cropped = im.crop(crop_box)
             buf = io.BytesIO()
             cropped.save(buf, format="PNG")
             return buf.getvalue()
-        return raw_bytes
+        # Fallback: return a fixed centre crop (top 20% and bottom 35% removed)
+        fallback_box = (int(w * 0.08), int(h * 0.22), int(w * 0.92), int(h * 0.68))
+        buf = io.BytesIO()
+        im.crop(fallback_box).save(buf, format="PNG")
+        return buf.getvalue()
 
     @classmethod
     async def download_qr_image_bytes(cls, image_url: str) -> bytes:
