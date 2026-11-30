@@ -158,38 +158,71 @@ async def process_add_desc(message: Message, state: FSMContext):
     )
 
 
+def _normalize_chat_id(raw: int) -> int:
+    """
+    Telegram supergroup/channel IDs must be negative and prefixed with -100.
+    If a user pastes a bare positive ID like 4317237150, convert it to -1004317237150.
+    Already-negative IDs are returned unchanged.
+    """
+    if raw > 0:
+        # Could be a bare supergroup ID — prefix with -100
+        return int(f"-100{raw}")
+    return raw
+
+
 async def _verify_bot_admin_in_chat(bot, chat_id: int) -> dict:
-    """Check if the bot is admin in the given chat with required permissions."""
+    """
+    Check if the bot is admin in the given chat with required permissions.
+    Automatically tries -100<id> format for bare positive IDs (supergroups).
+    """
     from aiogram.exceptions import TelegramBadRequest, TelegramForbiddenError
-    try:
-        chat = await bot.get_chat(chat_id)
-        me = await bot.get_me()
-        member = await bot.get_chat_member(chat_id, me.id)
-        is_admin = member.status in ("administrator", "creator")
-        is_creator = member.status == "creator"
-        has_invite = getattr(member, "can_invite_users", False) or is_creator
-        has_restrict = getattr(member, "can_restrict_members", False) or is_creator
+
+    # Build list of IDs to try: for positive IDs, try -100<id> first (supergroup format)
+    ids_to_try = [int(f"-100{chat_id}"), chat_id] if chat_id > 0 else [chat_id]
+
+    for cid in ids_to_try:
         try:
-            count = await bot.get_chat_member_count(chat_id)
-        except Exception:
-            count = 0
-        chat_title = getattr(chat, "title", None) or getattr(chat, "full_name", None) or str(chat_id)
-        return {
-            "ok": is_admin and has_invite and has_restrict,
-            "chat_title": chat_title,
-            "chat_type": chat.type,
-            "member_count": count,
-            "has_invite": has_invite,
-            "has_restrict": has_restrict,
-            "is_admin": is_admin,
-            "error": None,
-        }
-    except TelegramForbiddenError:
-        return {"ok": False, "error": "Bot is NOT a member of this chat. Please add the bot as Admin first."}
-    except TelegramBadRequest as e:
-        return {"ok": False, "error": f"Invalid chat or bot has no access: {e}"}
-    except Exception as e:
-        return {"ok": False, "error": f"Unexpected error: {e}"}
+            chat = await bot.get_chat(cid)
+            me = await bot.get_me()
+            member = await bot.get_chat_member(cid, me.id)
+            is_admin = member.status in ("administrator", "creator")
+            is_creator = member.status == "creator"
+            has_invite = getattr(member, "can_invite_users", False) or is_creator
+            has_restrict = getattr(member, "can_restrict_members", False) or is_creator
+            try:
+                count = await bot.get_chat_member_count(cid)
+            except Exception:
+                count = 0
+            chat_title = getattr(chat, "title", None) or getattr(chat, "full_name", None) or str(cid)
+            return {
+                "ok": is_admin and has_invite and has_restrict,
+                "resolved_chat_id": cid,  # actual ID that worked
+                "chat_title": chat_title,
+                "chat_type": chat.type,
+                "member_count": count,
+                "has_invite": has_invite,
+                "has_restrict": has_restrict,
+                "is_admin": is_admin,
+                "error": None,
+            }
+        except TelegramForbiddenError:
+            # Bot is not in this chat variant — try next
+            continue
+        except TelegramBadRequest:
+            # Chat not found with this ID variant — try next
+            continue
+        except Exception as e:
+            return {"ok": False, "error": f"Unexpected error: {e}"}
+
+    # All variants failed
+    return {
+        "ok": False,
+        "error": (
+            "Bot could not access this chat. Make sure:\n"
+            "• Bot is added as <b>Admin</b> in the group/channel\n"
+            "• The Chat ID is correct (try copying from group info)"
+        )
+    }
 
 
 @router.message(AddFolderStates.waiting_for_chat_id)
@@ -232,11 +265,12 @@ async def process_add_chat_id(message: Message, state: FSMContext):
         return  # Keep FSM state so admin can retry
 
     # Success — show chat details and proceed
+    resolved_id = result.get("resolved_chat_id", chat_id)
     type_emoji = "📢" if result["chat_type"] == "channel" else "👥"
     success_text = (
         f"✅ <b>Bot Admin Verified!</b>\n\n"
         f"{type_emoji} <b>Chat:</b> {result['chat_title']}\n"
-        f"🆔 <b>Chat ID:</b> <code>{chat_id}</code>\n"
+        f"🆔 <b>Chat ID:</b> <code>{resolved_id}</code>\n"
         f"👥 <b>Members:</b> {result['member_count']}\n"
         f"🔗 Invite Users: ✅\n"
         f"🚫 Restrict Members: ✅\n\n"
@@ -247,7 +281,7 @@ async def process_add_chat_id(message: Message, state: FSMContext):
     except Exception:
         await message.reply(success_text)
 
-    await state.update_data(target_chat_id=chat_id)
+    await state.update_data(target_chat_id=resolved_id)
     await state.set_state(AddFolderStates.waiting_for_banner)
     await message.reply(
         "🖼️ <b>Course Banner / Poster Image (Step 6/6)</b>\n\n"
@@ -521,10 +555,11 @@ async def process_edit_chat(message: Message, state: FSMContext):
         return  # Keep FSM state — admin retries
 
     type_emoji = "📢" if result["chat_type"] == "channel" else "👥"
+    resolved_id = result.get("resolved_chat_id", cid)
     success_text = (
         f"✅ <b>Bot Admin Verified!</b>\n\n"
         f"{type_emoji} <b>Chat:</b> {result['chat_title']}\n"
-        f"🆔 <b>Chat ID:</b> <code>{cid}</code>\n"
+        f"🆔 <b>Chat ID:</b> <code>{resolved_id}</code>\n"
         f"👥 <b>Members:</b> {result['member_count']}\n"
         f"🔗 Invite Users: ✅\n"
         f"🚫 Restrict Members: ✅"
@@ -536,7 +571,7 @@ async def process_edit_chat(message: Message, state: FSMContext):
 
     data = await state.get_data()
     folder_id = data["folder_id"]
-    await FolderRepository.update_folder(folder_id, {"target_chat_id": cid})
+    await FolderRepository.update_folder(folder_id, {"target_chat_id": resolved_id})
     await state.clear()
     folder = await FolderRepository.get_folder(folder_id)
     await message.reply("✅ Target chat ID updated!", reply_markup=build_admin_folder_edit_keyboard(folder))
