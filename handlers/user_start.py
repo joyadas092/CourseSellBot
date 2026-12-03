@@ -26,6 +26,7 @@ router = Router(name="user_start_router")
 async def render_catalog_view(target: Message | CallbackQuery, user_id: int):
     """Render the main store / catalog view matching Screenshot 1."""
     header_text = await SettingsRepository.get_catalog_header()
+    header_image = await SettingsRepository.get_catalog_header_image()
     folders = await FolderRepository.get_all_folders(only_active=True)
 
     if not folders:
@@ -45,6 +46,33 @@ async def render_catalog_view(target: Message | CallbackQuery, user_id: int):
 
     if isinstance(target, CallbackQuery):
         msg = target.message
+        if header_image:
+            if msg.photo:
+                try:
+                    await msg.edit_media(
+                        media=InputMediaPhoto(media=header_image, caption=header_text),
+                        reply_markup=markup
+                    )
+                    await target.answer()
+                    return
+                except Exception as e:
+                    logger.warning(f"Could not edit catalog media: {e}")
+            try:
+                await msg.delete()
+            except Exception:
+                pass
+            try:
+                await target.bot.send_photo(
+                    chat_id=msg.chat.id,
+                    photo=header_image,
+                    caption=header_text,
+                    reply_markup=markup
+                )
+                await target.answer()
+                return
+            except Exception as e:
+                logger.warning(f"Could not send catalog header photo: {e}")
+
         if msg.photo:
             try:
                 await msg.delete()
@@ -58,6 +86,12 @@ async def render_catalog_view(target: Message | CallbackQuery, user_id: int):
                 await target.bot.send_message(chat_id=msg.chat.id, text=header_text, reply_markup=markup)
         await target.answer()
     else:
+        if header_image:
+            try:
+                await target.answer_photo(photo=header_image, caption=header_text, reply_markup=markup)
+                return
+            except Exception as e:
+                logger.warning(f"Could not send catalog header photo: {e}")
         await target.answer(text=header_text, reply_markup=markup)
 
 
@@ -110,18 +144,13 @@ async def cb_folder_view(callback: CallbackQuery):
         await callback.answer("Course not found or has been removed.", show_alert=True)
         return
 
-    support_user = await SettingsRepository.get_support_username()
     demo_url = folder.get("demo_url")
     demo_section = f"\n<b>Demo :</b> <a href=\"{demo_url}\">Click me</a>\n" if demo_url else ""
 
     text = (
         f"<b>Content Details :-</b>\n"
         f"<blockquote>{folder.get('description', 'No details provided.')}</blockquote>"
-        f"{demo_section}\n"
-        f"<blockquote>Tum ginte ginte ginti bhul jaoge\n\n"
-        f"You will lose count while counting.</blockquote>\n\n"
-        f"<blockquote>Payment issue or want to pay via crypto? Contact:\n"
-        f"@{support_user}</blockquote>"
+        f"{demo_section}"
     )
 
     has_used_demo = await UserRepository.has_used_demo(callback.from_user.id, folder_id=folder_id)

@@ -39,6 +39,14 @@ class SettingsRepository:
         return await cls.set_setting("catalog_header", text)
 
     @classmethod
+    async def get_catalog_header_image(cls) -> Optional[str]:
+        return await cls.get_setting("catalog_header_image", None)
+
+    @classmethod
+    async def set_catalog_header_image(cls, file_id: Optional[str]) -> bool:
+        return await cls.set_setting("catalog_header_image", file_id)
+
+    @classmethod
     async def get_support_username(cls) -> str:
         return await cls.get_setting("support_username", settings.SUPPORT_USERNAME)
 

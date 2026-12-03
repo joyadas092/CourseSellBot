@@ -356,6 +356,7 @@ async def cb_pay_upiqr(callback: CallbackQuery):
             username=callback.from_user.username
         )
 
+        support_user = await SettingsRepository.get_support_username()
         caption = (
             f"💳 <b>Course Access:</b> {folder['title']}\n"
             f"📦 <b>Tier:</b> {plan.get('label')} ({plan.get('days')} Days)\n"
@@ -367,7 +368,8 @@ async def cb_pay_upiqr(callback: CallbackQuery):
             "2. Open any UPI app (Google Pay, PhonePe, Paytm, BHIM).\n"
             f"3. Scan and complete payment of <b>₹{plan['price_inr']}</b>.\n"
             "4. Return here and tap <b>✅ I Have Paid</b> below.\n\n"
-            "⏳ <i>This QR code will be auto-deleted in 15 minutes.</i>"
+            "⏳ <i>This QR code will be auto-deleted in 15 minutes.</i>\n\n"
+            f"💬 <b>Payment issue Contact:</b> @{support_user}"
         )
 
         kb = build_payment_action_keyboard(pay_ref)
@@ -457,6 +459,7 @@ async def cb_pay_cards(callback: CallbackQuery):
         from aiogram.types import InlineKeyboardButton
         kb.inline_keyboard.insert(0, [InlineKeyboardButton(text="🔐 Open Payment Link", url=short_url)])
 
+        support_user = await SettingsRepository.get_support_username()
         payment_post = await callback.message.reply(
             f"💳 <b>Pay via Cards / UPI / NetBanking</b>\n\n"
             f"📦 <b>Course:</b> {folder['title']} ({plan.get('label')})\n"
@@ -464,7 +467,8 @@ async def cb_pay_cards(callback: CallbackQuery):
             f"🔑 <b>Reference:</b> <code>{pay_ref}</code>\n\n"
             "Click the <b>🔐 Open Payment Link</b> button to pay.\n"
             "After payment, return here and tap <b>✅ I Have Paid</b>.\n\n"
-            "⏳ <i>Valid for 15 minutes.</i>",
+            "⏳ <i>Valid for 15 minutes.</i>\n\n"
+            f"💬 <b>Payment issue Contact:</b> @{support_user}",
             reply_markup=kb
         )
 
@@ -526,12 +530,13 @@ async def cb_pay_stars(callback: CallbackQuery):
         username=callback.from_user.username
     )
 
+    support_user = await SettingsRepository.get_support_username()
     prices = [LabeledPrice(label=f"{folder['title']} ({plan.get('label')})", amount=stars_amount)]
 
     await callback.bot.send_invoice(
         chat_id=user_id,
         title=f"Access: {folder['title']}",
-        description=f"{plan.get('label')} ({plan.get('days')} Days Access)",
+        description=f"{plan.get('label')} ({plan.get('days')} Days Access) • Payment issue Contact:@{support_user}",
         payload=pay_ref,
         currency="XTR",
         prices=prices,
@@ -1075,6 +1080,7 @@ async def cb_pay_paypal(callback: CallbackQuery):
             ]
         ])
 
+        support_user = await SettingsRepository.get_support_username()
         payment_post = await callback.message.reply(
             f"🅿️ <b>Pay with PayPal</b>\n\n"
             f"📦 <b>Course:</b> {folder['title']} ({plan.get('label')})\n"
@@ -1083,7 +1089,8 @@ async def cb_pay_paypal(callback: CallbackQuery):
             "<u>How to pay:</u>\n"
             "1. Tap <b>🅿️ Open PayPal to Pay</b> to complete payment in browser.\n"
             "2. After payment approval, return here and tap <b>✅ I Have Paid</b>.\n\n"
-            "⏳ <i>Valid for 15 minutes.</i>",
+            "⏳ <i>Valid for 15 minutes.</i>\n\n"
+            f"💬 <b>Payment issue Contact:</b> @{support_user}",
             reply_markup=kb
         )
 
@@ -1261,6 +1268,7 @@ async def cb_pay_crypto(callback: CallbackQuery):
         username=callback.from_user.username
     )
 
+    support_user = await SettingsRepository.get_support_username()
     text = (
         f"🪙 <b>Pay with Crypto (USDT / TON)</b>\n\n"
         f"📦 <b>Course:</b> {folder.get('title')} ({plan.get('label')})\n"
@@ -1273,7 +1281,8 @@ async def cb_pay_crypto(callback: CallbackQuery):
         "<u>Instructions:</u>\n"
         "1. Send the exact amount to either address above.\n"
         "2. Once sent, tap <b>📸 I Have Paid (Submit Proof)</b> below to upload your screenshot or transaction hash.\n"
-        "3. Our team will verify and activate your access immediately."
+        "3. Our team will verify and activate your access immediately.\n\n"
+        f"💬 <b>Payment issue Contact:</b> @{support_user}"
     )
 
     from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
@@ -1325,6 +1334,7 @@ async def cb_pay_manual(callback: CallbackQuery):
     upi_id = settings.MANUAL_UPI_ID or "Please contact support for UPI"
     upi_name = settings.MANUAL_UPI_NAME or "Admin"
 
+    support_user = await SettingsRepository.get_support_username()
     text = (
         f"⚡ <b>Direct UPI Payment</b>\n\n"
         f"📦 <b>Course:</b> {folder.get('title')} ({plan.get('label')})\n"
@@ -1335,7 +1345,8 @@ async def cb_pay_manual(callback: CallbackQuery):
         "<u>Instructions:</u>\n"
         f"1. Open any UPI app (GPay, PhonePe, Paytm) and transfer <b>₹{price_inr}</b> to the UPI ID above.\n"
         "2. Once paid, tap <b>📸 I Have Paid (Submit Proof)</b> below to upload the screenshot or 12-digit UTR.\n"
-        "3. Our admin team will verify and grant access instantly."
+        "3. Our admin team will verify and grant access instantly.\n\n"
+        f"💬 <b>Payment issue Contact:</b> @{support_user}"
     )
 
     from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton

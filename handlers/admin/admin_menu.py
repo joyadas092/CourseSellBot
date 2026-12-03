@@ -25,6 +25,7 @@ router = Router(name="admin_menu_router")
 
 class AdminSettingsStates(StatesGroup):
     waiting_for_header = State()
+    waiting_for_header_image = State()
     waiting_for_join_promo_text = State()
     waiting_for_join_promo_banner = State()
 
@@ -255,17 +256,24 @@ async def cb_adm_settings(callback: CallbackQuery):
         return
 
     current_header = await SettingsRepository.get_catalog_header()
+    header_image = await SettingsRepository.get_catalog_header_image()
     from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
-    kb = InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="✏️ Change Catalog Header", callback_data="adm_edit_header")],
-        [InlineKeyboardButton(text="🔙 Back to Dashboard", callback_data="adm_main_menu")]
-    ])
+    kb_rows = [
+        [InlineKeyboardButton(text="✏️ Change Catalog Header Text", callback_data="adm_edit_header")],
+        [InlineKeyboardButton(text="🖼️ Change Store Header Image" if header_image else "🖼️ Set Store Header Image", callback_data="adm_edit_header_img")],
+    ]
+    if header_image:
+        kb_rows.append([InlineKeyboardButton(text="🗑️ Remove Header Image", callback_data="adm_del_header_img")])
+    kb_rows.append([InlineKeyboardButton(text="🔙 Back to Dashboard", callback_data="adm_main_menu")])
+    kb = InlineKeyboardMarkup(inline_keyboard=kb_rows)
 
+    img_status = "✅ Set" if header_image else "❌ Not Set"
     text = (
         "⚙️ <b>Bot Settings & Store Header</b>\n\n"
+        f"🖼️ <b>Header Image:</b> {img_status}\n"
         f"<b>Current Catalog Header Text:</b>\n"
         f"<blockquote>{current_header}</blockquote>\n\n"
-        "Tap below to modify the header text shown on /start."
+        "Tap below to modify the header text or image shown on /start & Product List."
     )
     await callback.message.reply(text, reply_markup=kb)
     await callback.answer()
@@ -288,6 +296,54 @@ async def process_new_header(message: Message, state: FSMContext):
     await SettingsRepository.set_catalog_header(new_header)
     await state.clear()
     await message.reply("✅ <b>Catalog header updated successfully!</b>\nTest it by sending /start.")
+
+
+@router.callback_query(F.data == "adm_edit_header_img")
+async def cb_adm_edit_header_img(callback: CallbackQuery, state: FSMContext):
+    if not is_admin(callback.from_user.id):
+        await callback.answer("Unauthorized", show_alert=True)
+        return
+
+    await state.set_state(AdminSettingsStates.waiting_for_header_image)
+    await callback.message.reply(
+        "🖼️ <b>Send Store Header Image</b>\n\n"
+        "Send a photo to display at the top of /start & Product List.\n"
+        "<i>(Note: If you set an image, keep Header Text under 1024 characters for Telegram photo captions. Send <b>remove</b> to clear or <b>cancel</b> to abort.)</i>"
+    )
+    await callback.answer()
+
+
+@router.message(AdminSettingsStates.waiting_for_header_image)
+async def process_new_header_image(message: Message, state: FSMContext):
+    if message.photo:
+        file_id = message.photo[-1].file_id
+        await SettingsRepository.set_catalog_header_image(file_id)
+        await state.clear()
+        await message.reply("✅ <b>Store header image updated successfully!</b>\nTest it by sending /start.")
+        return
+
+    txt = (message.text or "").strip().lower()
+    if txt in ("remove", "clear", "none"):
+        await SettingsRepository.set_catalog_header_image(None)
+        await state.clear()
+        await message.reply("🗑️ <b>Store header image removed!</b>")
+        return
+    if txt == "cancel":
+        await state.clear()
+        await message.reply("❌ Cancelled.")
+        return
+
+    await message.reply("⚠️ Please send a <b>Photo</b> (image), or type <b>remove</b> / <b>cancel</b>.")
+
+
+@router.callback_query(F.data == "adm_del_header_img")
+async def cb_adm_del_header_img(callback: CallbackQuery):
+    if not is_admin(callback.from_user.id):
+        await callback.answer("Unauthorized", show_alert=True)
+        return
+    await SettingsRepository.set_catalog_header_image(None)
+    await callback.answer("Header image removed!", show_alert=True)
+    await cb_adm_settings(callback)
 
 
 @router.message(Command("resetdemo"))
