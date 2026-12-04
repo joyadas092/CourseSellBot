@@ -30,6 +30,9 @@ class Settings(BaseSettings):
     # Audit & Log Channel
     LOG_CHANNEL_ID: Optional[Union[int, str]] = Field(default=None, description="Optional Log Channel ID")
 
+    # Staging Channel for Random Files Indexing / Scanning
+    STAGING_CHANNEL_ID: int = Field(default=-1004457875009, description="Staging Channel ID for scanning/indexing posts")
+
     # MongoDB Connection
     MONGODB_URI: str = Field(
         default="mongodb://localhost:27017",
