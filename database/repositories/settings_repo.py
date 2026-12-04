@@ -54,16 +54,8 @@ class SettingsRepository:
     async def get_join_promo_settings(cls) -> Dict[str, Any]:
         """Fetch settings for Join Request Welcome Promotion on external groups/channels."""
         default_text = (
-            "👋 <b>Welcome {name}!</b>\n\n"
-            "Thank you for requesting to join <b>{channel}</b>.\n\n"
-            "🔥 <b>Looking for Exclusive VIP Content & Premium Courses?</b>\n"
-            "We offer top-rated premium access, courses, and VIP channels with instant automated activation!\n\n"
-            "✨ <b>Why Join Us?</b>\n"
-            "• ⚡ Instant automated single-use link delivery\n"
-            "• 🎁 Free 2-Minute Demo preview available\n"
-            "• 💳 Multiple easy payment options (UPI, PayPal, Crypto, Stars)\n"
-            "• 🛡️ 100% Private, Safe & Verified\n\n"
-            "👇 <b>Explore our catalog below to see everything we offer:</b>"
+            "🔥 <b>Top Trending Viral Videos Only!</b>\n\n"
+            "👇 <b>Tap below to get instant VIP access:</b>"
         )
         return {
             "enabled": await cls.get_setting("join_promo_enabled", True),

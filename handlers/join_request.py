@@ -1,8 +1,9 @@
 import asyncio
 import html
 import logging
+import os
 from aiogram import Router, Bot
-from aiogram.types import ChatJoinRequest, InlineKeyboardMarkup, InlineKeyboardButton
+from aiogram.types import ChatJoinRequest, InlineKeyboardMarkup, InlineKeyboardButton, FSInputFile
 from aiogram.exceptions import TelegramForbiddenError, TelegramBadRequest
 
 from config import settings
@@ -38,23 +39,30 @@ async def _deliver_promo_dm(
         promo_kb = InlineKeyboardMarkup(inline_keyboard=[
             [
                 InlineKeyboardButton(
-                    text="🛍️ Explore All Courses & VIP Access",
+                    text="🔓 Get Access",
                     url=f"https://t.me/{bot_username}?start=catalog"
-                )
-            ],
-            [
-                InlineKeyboardButton(
-                    text="💬 Contact Support",
-                    url=f"https://t.me/{settings.SUPPORT_USERNAME}"
                 )
             ]
         ])
 
         banner_file_id = promo_settings.get("banner_file_id")
+        default_banner_path = os.path.join(
+            os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+            "assets",
+            "join_promo_banner.jpg"
+        )
+
         if banner_file_id:
             await bot.send_photo(
                 chat_id=user_id,
                 photo=banner_file_id,
+                caption=text,
+                reply_markup=promo_kb
+            )
+        elif os.path.exists(default_banner_path):
+            await bot.send_photo(
+                chat_id=user_id,
+                photo=FSInputFile(default_banner_path),
                 caption=text,
                 reply_markup=promo_kb
             )
