@@ -113,9 +113,10 @@ async def cmd_start(message: Message):
     await render_catalog_view(target=message, user_id=from_user.id)
 
 
-@router.message(F.text == "Product List")
+@router.message(Command("products"))
+@router.message(F.text.in_({"Product List", "Product Details"}))
 async def msg_product_list(message: Message):
-    """Handle persistent 'Product List' reply keyboard button."""
+    """Handle persistent 'Product List' / 'Product Details' reply keyboard button or /products."""
     if message.from_user:
         await UserRepository.get_or_create(
             user_id=message.from_user.id,
@@ -261,9 +262,10 @@ async def render_my_orders(target: Message | CallbackQuery, user_id: int):
         await target.reply(text, reply_markup=back_kb)
 
 
+@router.message(Command("orders"))
 @router.message(F.text == "My Orders")
 async def msg_my_orders(message: Message):
-    """Handle persistent 'My Orders' reply keyboard button."""
+    """Handle persistent 'My Orders' reply keyboard button or /orders."""
     await render_my_orders(target=message, user_id=message.from_user.id)
 
 

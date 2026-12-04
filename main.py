@@ -14,6 +14,7 @@ from aiogram import Bot, Dispatcher
 from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
 from aiogram.fsm.storage.memory import MemoryStorage
+from aiogram.types import BotCommand, BotCommandScopeDefault, BotCommandScopeChat
 
 from config import settings
 from database.connection import DatabaseManager
@@ -204,9 +205,34 @@ async def main():
         ExpiryService.start(bot=bot, check_interval_seconds=settings.EXPIRY_CHECK_INTERVAL)
     )
 
-    # 6. Delete webhook & begin polling
+    # 6. Delete webhook & register bot commands
     bot_info = await bot.get_me()
     logger.info(f"🚀 Bot started successfully as @{bot_info.username} (ID: {bot_info.id})")
+
+    user_commands = [
+        BotCommand(command="start", description="Open store & course catalog"),
+        BotCommand(command="products", description="View product list & details"),
+        BotCommand(command="orders", description="View my orders & subscriptions"),
+        BotCommand(command="random", description="Send random file from subscribed groups"),
+        BotCommand(command="privacy", description="Privacy policy & terms"),
+    ]
+    admin_commands = user_commands + [
+        BotCommand(command="admin", description="Open Admin Control Panel"),
+        BotCommand(command="status", description="Live bot analytics & stats"),
+        BotCommand(command="broadcast", description="Broadcast message to users"),
+        BotCommand(command="testpay", description="Simulate a payment (zero cost)"),
+        BotCommand(command="resetdemo", description="Reset user demo trial"),
+    ]
+    try:
+        await bot.set_my_commands(user_commands, scope=BotCommandScopeDefault())
+        for admin_id in settings.ADMIN_IDS:
+            try:
+                await bot.set_my_commands(admin_commands, scope=BotCommandScopeChat(chat_id=admin_id))
+            except Exception:
+                pass
+    except Exception as e:
+        logger.warning(f"Failed to register bot commands: {e}")
+
     await bot.delete_webhook(drop_pending_updates=True)
 
     # 7. Start Web Server for Render Health Check

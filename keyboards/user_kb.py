@@ -9,14 +9,15 @@ from config import settings
 
 
 def build_main_reply_keyboard() -> ReplyKeyboardMarkup:
-    """Persistent bottom reply keyboard with Product List, My Orders, and Send random Files."""
+    """Persistent bottom reply keyboard with Product List, Product Details, My Orders, and Send random Files."""
     return ReplyKeyboardMarkup(
         keyboard=[
             [
                 KeyboardButton(text="Product List"),
-                KeyboardButton(text="My Orders")
+                KeyboardButton(text="Product Details")
             ],
             [
+                KeyboardButton(text="My Orders"),
                 KeyboardButton(text="Send random Files")
             ]
         ],
