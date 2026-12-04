@@ -2,6 +2,7 @@ import asyncio
 import html
 import logging
 import random
+import re
 from typing import Optional
 from aiogram import Router, F, Bot
 from aiogram.filters import Command
@@ -41,13 +42,15 @@ def _extract_thumbnail_file_id(msg: Message) -> tuple[Optional[str], str]:
     return None, "text"
 
 
-def _build_private_post_link(chat_id: int, message_id: int) -> str:
-    """Build t.me/c/<id>/<msg_id> link for private supergroups/channels."""
+def _build_private_post_link(chat_id: int, message_id: int, topic_id: Optional[int] = None) -> str:
+    """Build t.me/c/<id>/[topic_id/]<msg_id> link for private supergroups/channels."""
     cid_str = str(abs(int(chat_id)))
     if str(chat_id).startswith("-100") and len(cid_str) > 3:
         internal_id = cid_str[3:]
     else:
         internal_id = cid_str
+    if topic_id:
+        return f"https://t.me/c/{internal_id}/{int(topic_id)}/{message_id}"
     return f"https://t.me/c/{internal_id}/{message_id}"
 
 
@@ -78,19 +81,39 @@ async def _auto_delete_random_post(bot: Bot, chat_id: int, message_id: int, dela
 # ==========================================
 
 async def _try_index_course_message(msg: Message):
-    """Index incoming posts from registered course groups/channels."""
+    """Index incoming posts from registered course groups/channels (including Forum Topics)."""
     if not msg or not msg.chat:
-        return
-    # Skip service messages without content
-    if not any([msg.text, msg.caption, msg.photo, msg.video, msg.document, msg.animation, msg.audio, msg.voice, msg.video_note]):
         return
 
     chat_id = msg.chat.id
+    topic_id = getattr(msg, "message_thread_id", None)
+
     try:
         folders = await FolderRepository.get_all_folders(only_active=False)
         registered_chat_ids = {int(f["target_chat_id"]) for f in folders if f.get("target_chat_id")}
         if chat_id not in registered_chat_ids:
             return
+
+        # Capture forum topic creation/rename events so we always know the topic name
+        if getattr(msg, "forum_topic_created", None) and topic_id:
+            await PostRepository.save_topic_name(chat_id, topic_id, msg.forum_topic_created.name)
+            return
+        if getattr(msg, "forum_topic_edited", None) and topic_id and msg.forum_topic_edited.name:
+            await PostRepository.save_topic_name(chat_id, topic_id, msg.forum_topic_edited.name)
+            return
+
+        # Skip other service messages without content
+        if not any([msg.text, msg.caption, msg.photo, msg.video, msg.document, msg.animation, msg.audio, msg.voice, msg.video_note]):
+            return
+
+        topic_name = None
+        if topic_id:
+            reply = getattr(msg, "reply_to_message", None)
+            if reply and getattr(reply, "forum_topic_created", None):
+                topic_name = reply.forum_topic_created.name
+                await PostRepository.save_topic_name(chat_id, topic_id, topic_name)
+            else:
+                topic_name = await PostRepository.get_topic_name(chat_id, topic_id)
 
         thumb_id, media_type = _extract_thumbnail_file_id(msg)
         caption = msg.caption or msg.text
@@ -99,7 +122,9 @@ async def _try_index_course_message(msg: Message):
             message_id=msg.message_id,
             thumb_file_id=thumb_id,
             caption=caption,
-            media_type=media_type
+            media_type=media_type,
+            topic_id=topic_id,
+            topic_name=topic_name
         )
     except Exception as e:
         logger.debug(f"Failed to index post {msg.message_id} in {chat_id}: {e}")
@@ -180,15 +205,22 @@ async def _handle_send_random_file(message: Message):
 
     target_cid = int(post["chat_id"])
     target_msg_id = int(post["message_id"])
+    topic_id = post.get("topic_id")
+    topic_name = post.get("topic_name")
+    if topic_id and not topic_name:
+        topic_name = await PostRepository.get_topic_name(target_cid, topic_id)
+
     group_name = chat_names.get(target_cid, "Subscribed Group")
-    post_link = _build_private_post_link(target_cid, target_msg_id)
+    post_link = _build_private_post_link(target_cid, target_msg_id, topic_id=topic_id)
     thumb_id = post.get("thumb_file_id")
     caption_snippet = (post.get("caption") or "").strip()
 
+    topic_line = f"📂 <b>Topic:</b> {html.escape(topic_name)}\n" if topic_name else ""
     info_line = f"📝 <b>Caption:</b> {html.escape(caption_snippet[:150])}\n" if caption_snippet else ""
     text = (
         "🎲 <b>Random File From Your Subscription</b>\n\n"
         f"📁 <b>From Group:</b> {html.escape(group_name)}\n"
+        f"{topic_line}"
         f"{info_line}"
         f"🔗 <a href=\"{post_link}\">Open Post Directly in Group</a>\n\n"
         "🔒 <i>Protected message — forwarding is disabled.</i>\n"
@@ -281,3 +313,43 @@ async def cmd_set_post_range(message: Message):
         f"✅ Post ID range updated for <b>{html.escape(folder['title'])}</b>: "
         f"<code>{min_id}</code> – <code>{max_id}</code>!"
     )
+
+
+@router.message(Command("indexlinks"))
+async def cmd_index_links(message: Message):
+    """
+    Admin command to bulk-index t.me/c/<chat_id>/[topic_id/]<msg_id> links directly.
+    Usage: /indexlinks followed by one or more links on new lines.
+    """
+    if not message.from_user or message.from_user.id not in settings.ADMIN_IDS:
+        await message.reply("⛔ Unauthorized.")
+        return
+
+    raw_text = message.text or ""
+    # Matches https://t.me/c/1234567890/45/123 or https://t.me/c/1234567890/123
+    pattern = re.compile(r"https?://t\.me/c/(\d+)/(\d+)(?:/(\d+))?")
+    matches = pattern.findall(raw_text)
+    if not matches:
+        await message.reply(
+            "ℹ️ <b>Usage:</b> Send <code>/indexlinks</code> along with one or more Telegram post links:\n\n"
+            "<code>/indexlinks\nhttps://t.me/c/1234567890/45/123\nhttps://t.me/c/1234567890/456</code>"
+        )
+        return
+
+    count = 0
+    for internal_cid, part2, part3 in matches:
+        full_cid = int(f"-100{internal_cid}")
+        if part3:
+            topic_id = int(part2)
+            msg_id = int(part3)
+        else:
+            topic_id = None
+            msg_id = int(part2)
+        await PostRepository.index_post(
+            chat_id=full_cid,
+            message_id=msg_id,
+            topic_id=topic_id
+        )
+        count += 1
+
+    await message.reply(f"✅ Indexed <b>{count}</b> post link(s) for <b>Send random Files</b>!")
