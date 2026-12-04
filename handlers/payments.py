@@ -246,6 +246,94 @@ async def cb_confirm_demo(callback: CallbackQuery):
 
 
 # ==========================================
+# Pre-Payment Course Group Ban / Health Check
+# ==========================================
+
+async def _ensure_course_available_for_payment(callback: CallbackQuery, folder: dict) -> bool:
+    """
+    Verify that a non-combo course's target group/channel is accessible (not banned/deleted)
+    and bot is admin with invite permission before allowing payment.
+    Combo plans are NOT restricted (all available included groups are delivered after payment).
+    """
+    if folder.get("is_combo"):
+        return True
+
+    if not folder.get("is_active", True):
+        await callback.answer("⚠️ This course is temporarily unavailable.", show_alert=True)
+        return False
+
+    target_chat_id = folder.get("target_chat_id")
+    if not target_chat_id or int(target_chat_id) in (0, -1000000000000):
+        return True
+
+    from aiogram.exceptions import TelegramBadRequest, TelegramForbiddenError
+    bot = callback.bot
+    reason = None
+    try:
+        await bot.get_chat(int(target_chat_id))
+        me = await bot.get_me()
+        member = await bot.get_chat_member(int(target_chat_id), me.id)
+        if member.status not in ("administrator", "creator"):
+            reason = f"Bot is no longer admin (status: {member.status})"
+        elif member.status != "creator" and not getattr(member, "can_invite_users", False):
+            reason = "Bot lost 'Invite users via link' permission"
+    except TelegramForbiddenError as e:
+        reason = f"Bot kicked or chat inaccessible: {e}"
+    except TelegramBadRequest as e:
+        reason = f"Chat banned / not found / invalid: {e}"
+    except Exception as e:
+        logger.warning(f"Transient error checking chat {target_chat_id}: {e}")
+        return True
+
+    if not reason:
+        return True
+
+    folder_id = folder["folder_id"]
+    folder_title = folder.get("title", "Course")
+    try:
+        await FolderRepository.update_folder(folder_id, {"is_active": False})
+    except Exception as e:
+        logger.error(f"Failed to disable banned course {folder_id}: {e}")
+
+    user = callback.from_user
+    user_label = html.escape(user.full_name or "User")
+    if user.username:
+        user_label += f" (@{user.username})"
+
+    admin_alert = (
+        "🚨 <b>COURSE GROUP/CHANNEL BANNED OR INACCESSIBLE!</b>\n\n"
+        f"📦 <b>Course:</b> {html.escape(folder_title)} (<code>{folder_id}</code>)\n"
+        f"🆔 <b>Target Chat ID:</b> <code>{target_chat_id}</code>\n"
+        f"❌ <b>Reason:</b> {html.escape(reason)}\n"
+        f"👤 <b>Triggered By:</b> {user_label} (<code>{user.id}</code>)\n\n"
+        "🔒 <b>Action Taken:</b> Course has been automatically turned <b>OFF</b> and payment was blocked."
+    )
+
+    recipients = set(settings.ADMIN_IDS)
+    if settings.LOG_CHANNEL_ID:
+        try:
+            recipients.add(int(settings.LOG_CHANNEL_ID))
+        except Exception:
+            pass
+    for dest in recipients:
+        try:
+            await bot.send_message(chat_id=dest, text=admin_alert)
+        except Exception as e:
+            logger.warning(f"Failed to send ban alert to {dest}: {e}")
+
+    await callback.answer("⚠️ This course is temporarily restricted!", show_alert=True)
+    try:
+        await callback.message.reply(
+            "⚠️ <b>Temporarily Restricted</b>\n\n"
+            f"<b>{html.escape(folder_title)}</b> is temporarily restricted/unavailable right now, so payment cannot be processed.\n\n"
+            "Our admin team has been notified. Please check other courses in <b>Product List</b>!"
+        )
+    except Exception:
+        pass
+    return False
+
+
+# ==========================================
 # Plan Selection & Payment Method Menu
 # ==========================================
 
@@ -259,6 +347,9 @@ async def cb_buy_plan(callback: CallbackQuery):
     folder = await FolderRepository.get_folder(folder_id)
     if not folder:
         await callback.answer("Course not found.", show_alert=True)
+        return
+
+    if not await _ensure_course_available_for_payment(callback, folder):
         return
 
     plans = folder.get("plans", [])
@@ -311,6 +402,9 @@ async def cb_pay_upiqr(callback: CallbackQuery):
     folder = await FolderRepository.get_folder(folder_id)
     if not folder:
         await callback.answer("Course not found.", show_alert=True)
+        return
+
+    if not await _ensure_course_available_for_payment(callback, folder):
         return
 
     plans = folder.get("plans", [])
@@ -414,6 +508,9 @@ async def cb_pay_cards(callback: CallbackQuery):
         await callback.answer("Course not found.", show_alert=True)
         return
 
+    if not await _ensure_course_available_for_payment(callback, folder):
+        return
+
     plans = folder.get("plans", [])
     plan = next((p for p in plans if p.get("plan_id") == plan_id), None)
     if not plan:
@@ -507,6 +604,9 @@ async def cb_pay_stars(callback: CallbackQuery):
     folder = await FolderRepository.get_folder(folder_id)
     if not folder:
         await callback.answer("Course not found.", show_alert=True)
+        return
+
+    if not await _ensure_course_available_for_payment(callback, folder):
         return
 
     plans = folder.get("plans", [])
@@ -1028,6 +1128,9 @@ async def cb_pay_paypal(callback: CallbackQuery):
         await callback.answer("Course not found.", show_alert=True)
         return
 
+    if not await _ensure_course_available_for_payment(callback, folder):
+        return
+
     plans = folder.get("plans", [])
     plan = next((p for p in plans if p.get("plan_id") == plan_id), None)
     if not plan:
@@ -1251,7 +1354,12 @@ async def cb_pay_crypto(callback: CallbackQuery):
     plan_id = parts[2]
 
     folder = await FolderRepository.get_folder(folder_id)
-    plan = next((p for p in folder.get("plans", []) if p.get("plan_id") == plan_id), {}) if folder else {}
+    if not folder:
+        await callback.answer("Course not found.", show_alert=True)
+        return
+    if not await _ensure_course_available_for_payment(callback, folder):
+        return
+    plan = next((p for p in folder.get("plans", []) if p.get("plan_id") == plan_id), {})
 
     price_usd = plan.get("price_usd", round(plan.get("price_inr", 100) / 85.0, 2))
     pay_ref = ''.join(random.choices(string.ascii_letters + string.digits, k=16))
@@ -1314,7 +1422,12 @@ async def cb_pay_manual(callback: CallbackQuery):
     plan_id = parts[2]
 
     folder = await FolderRepository.get_folder(folder_id)
-    plan = next((p for p in folder.get("plans", []) if p.get("plan_id") == plan_id), {}) if folder else {}
+    if not folder:
+        await callback.answer("Course not found.", show_alert=True)
+        return
+    if not await _ensure_course_available_for_payment(callback, folder):
+        return
+    plan = next((p for p in folder.get("plans", []) if p.get("plan_id") == plan_id), {})
 
     pay_ref = ''.join(random.choices(string.ascii_letters + string.digits, k=16))
     price_inr = plan.get("price_inr", 0)
