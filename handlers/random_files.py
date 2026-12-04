@@ -260,12 +260,11 @@ async def _handle_send_random_file(message: Message):
     info_line = f"📝 <b>Caption:</b> {html.escape(picked_caption)}\n" if picked_caption else ""
 
     text = (
-        "Here is our file:\n"
+        "Here is our file ⛔:\n"
         f"{post_link}\n\n"
         f"📁 <b>From Group:</b> {html.escape(group_name)}\n"
         f"{info_line}"
         "\nWatch and enjoy! 🍿\n\n"
-        "🔒 <i>Protected message — forwarding is disabled.</i>\n"
         "⏳ <i>This message will be deleted automatically in 20 minutes.</i>"
     )
 
