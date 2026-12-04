@@ -60,6 +60,13 @@ class DatabaseManager:
 
             # Bot Settings collection
             await cls.db.bot_settings.create_index("key", unique=True)
+
+            # Group Posts collection (for Send random Files)
+            await cls.db.group_posts.create_index(
+                [("chat_id", pymongo.ASCENDING), ("message_id", pymongo.ASCENDING)],
+                unique=True
+            )
+            await cls.db.group_posts.create_index("chat_id")
             logger.info("MongoDB indexes verified successfully.")
         except Exception as exc:
             logger.warning(f"Error creating indexes: {exc}")

@@ -23,6 +23,7 @@ from handlers import (
     user_start_router,
     payments_router,
     join_request_router,
+    random_files_router,
     admin_menu_router,
     folder_crud_router,
     broadcast_router
@@ -195,6 +196,7 @@ async def main():
     dp.include_router(broadcast_router)
     dp.include_router(join_request_router)
     dp.include_router(payments_router)
+    dp.include_router(random_files_router)
     dp.include_router(user_start_router)
 
     # 5. Start background Expiry & Reminder Service

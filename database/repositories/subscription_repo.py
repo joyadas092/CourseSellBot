@@ -235,6 +235,18 @@ class SubscriptionRepository:
         return await cursor.to_list(length=100)
 
     @classmethod
+    async def get_user_active_subscriptions(cls, user_id: int) -> List[Dict[str, Any]]:
+        """Get all currently active (non-expired) subscriptions for a user."""
+        col = cls._collection()
+        now = datetime.now(timezone.utc)
+        cursor = col.find({
+            "user_id": int(user_id),
+            "status": "active",
+            "valid_until": {"$gt": now}
+        })
+        return await cursor.to_list(length=100)
+
+    @classmethod
     async def get_active_premium_count(cls) -> int:
         """Count active paid premium subscribers (excluding demos)."""
         col = cls._collection()
