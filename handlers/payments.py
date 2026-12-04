@@ -853,6 +853,10 @@ async def send_admin_subscription_alert(
     is_demo: bool = False
 ) -> None:
     """Delivers rich real-time subscription notifications to all superadmins and the log channel."""
+    if is_demo:
+        # Skip admin/log notifications for free demo trials to prevent spam
+        return
+
     valid_str = (
         valid_until.strftime("%d %b %Y, %H:%M UTC")
         if isinstance(valid_until, datetime)
