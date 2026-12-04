@@ -53,26 +53,34 @@ async def _deliver_promo_dm(
         )
 
         if banner_file_id:
-            await bot.send_photo(
-                chat_id=user_id,
-                photo=banner_file_id,
-                caption=text,
-                reply_markup=promo_kb
-            )
+            try:
+                await bot.send_photo(
+                    chat_id=user_id,
+                    photo=banner_file_id,
+                    caption=text,
+                    reply_markup=promo_kb
+                )
+                return
+            except Exception as e:
+                logger.warning(f"Failed to send banner_file_id promo photo to {user_id}: {e}")
         elif os.path.exists(default_banner_path):
-            await bot.send_photo(
-                chat_id=user_id,
-                photo=FSInputFile(default_banner_path),
-                caption=text,
-                reply_markup=promo_kb
-            )
-        else:
-            await bot.send_message(
-                chat_id=user_id,
-                text=text,
-                reply_markup=promo_kb,
-                disable_web_page_preview=True
-            )
+            try:
+                await bot.send_photo(
+                    chat_id=user_id,
+                    photo=FSInputFile(default_banner_path),
+                    caption=text,
+                    reply_markup=promo_kb
+                )
+                return
+            except Exception as e:
+                logger.warning(f"Failed to send default promo photo to {user_id}: {e}")
+
+        await bot.send_message(
+            chat_id=user_id,
+            text=text,
+            reply_markup=promo_kb,
+            disable_web_page_preview=True
+        )
         logger.info(f"Delivered external join promo DM to user {user_id} (delay: {delay_seconds}s)")
     except TelegramForbiddenError:
         logger.debug(f"Cannot deliver promo DM to {user_id}: User has not started bot or blocked bot.")
@@ -122,11 +130,13 @@ async def on_chat_join_request(request: ChatJoinRequest):
         delay_seconds = int(promo_settings.get("delay_seconds", 0))
         channel_title = request.chat.title or "our channel"
 
+        target_dm_id = getattr(request, "user_chat_id", None) or user_id
+
         # Dispatch async background task for delayed/instant DM delivery
         asyncio.create_task(
             _deliver_promo_dm(
                 bot=bot,
-                user_id=user_id,
+                user_id=target_dm_id,
                 user_first_name=from_user.first_name,
                 channel_title=channel_title,
                 promo_settings=promo_settings,
