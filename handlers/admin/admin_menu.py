@@ -15,7 +15,8 @@ from database.repositories.settings_repo import SettingsRepository
 from keyboards.admin_kb import (
     build_admin_main_keyboard,
     build_admin_join_promo_keyboard,
-    build_admin_promo_delay_keyboard
+    build_admin_promo_delay_keyboard,
+    build_admin_payment_methods_keyboard
 )
 
 logger = logging.getLogger(__name__)
@@ -344,6 +345,51 @@ async def cb_adm_del_header_img(callback: CallbackQuery):
     await SettingsRepository.set_catalog_header_image(None)
     await callback.answer("Header image removed!", show_alert=True)
     await cb_adm_settings(callback)
+
+
+# ==========================================
+# Payment Methods ON/OFF Manager
+# ==========================================
+
+@router.callback_query(F.data == "adm_pay_methods")
+async def cb_adm_pay_methods(callback: CallbackQuery):
+    if not is_admin(callback.from_user.id):
+        await callback.answer("Unauthorized", show_alert=True)
+        return
+
+    status = await SettingsRepository.get_payment_methods_status()
+    kb = build_admin_payment_methods_keyboard(status)
+    text = (
+        "💳 <b>Payment Methods Manager (ON / OFF)</b>\n\n"
+        "Tap any payment method below to enable or disable it.\n"
+        "<i>Disabled methods are completely hidden from users on checkout!</i>"
+    )
+    try:
+        await callback.message.edit_text(text, reply_markup=kb)
+    except Exception:
+        await callback.message.reply(text, reply_markup=kb)
+    await callback.answer()
+
+
+@router.callback_query(F.data.startswith("adm_toggle_pay:"))
+async def cb_adm_toggle_pay(callback: CallbackQuery):
+    if not is_admin(callback.from_user.id):
+        await callback.answer("Unauthorized", show_alert=True)
+        return
+
+    method_key = callback.data.split(":", 1)[1].strip()
+    if method_key not in ("upiqr", "stars", "paypal", "crypto"):
+        await callback.answer("Invalid payment method.", show_alert=True)
+        return
+
+    new_state = await SettingsRepository.toggle_payment_method(method_key)
+    status = await SettingsRepository.get_payment_methods_status()
+    kb = build_admin_payment_methods_keyboard(status)
+    try:
+        await callback.message.edit_reply_markup(reply_markup=kb)
+    except Exception:
+        pass
+    await callback.answer(f"{method_key.upper()} is now {'ON 🟢' if new_state else 'OFF 🔴'}")
 
 
 @router.message(Command("resetdemo"))

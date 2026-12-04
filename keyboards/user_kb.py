@@ -1,4 +1,4 @@
-from typing import List, Dict, Any
+from typing import List, Dict, Any, Optional
 from aiogram.types import (
     InlineKeyboardMarkup,
     InlineKeyboardButton,
@@ -116,29 +116,38 @@ def build_folder_details_keyboard(folder: Dict[str, Any], has_used_demo: bool = 
     return InlineKeyboardMarkup(inline_keyboard=keyboard)
 
 
-def build_payment_methods_keyboard(folder_id: str, plan_id: str, plan: Dict[str, Any]) -> InlineKeyboardMarkup:
-    """Builds payment methods selection menu."""
+def build_payment_methods_keyboard(
+    folder_id: str,
+    plan_id: str,
+    plan: Dict[str, Any],
+    enabled_methods: Optional[Dict[str, bool]] = None
+) -> InlineKeyboardMarkup:
+    """Builds payment methods selection menu respecting admin ON/OFF toggles."""
     price_inr = plan.get("price_inr", 0)
     stars = plan.get("stars", max(1, int(price_inr * 0.75)))
     price_usd = plan.get("price_usd", round(price_inr / 85.0, 2))
+    enabled = enabled_methods or {}
 
-    buttons = [
-        [
+    buttons: List[List[InlineKeyboardButton]] = []
+
+    if enabled.get("upiqr", True):
+        buttons.append([
             InlineKeyboardButton(
                 text=f"📱 Pay with UPI QR (₹{price_inr})",
                 callback_data=f"pay_upiqr:{folder_id}:{plan_id}"
             )
-        ],
-        [
+        ])
+
+    if enabled.get("stars", True):
+        buttons.append([
             InlineKeyboardButton(
                 text=f"⭐ Pay with Telegram Stars ({stars} ⭐️)",
                 callback_data=f"pay_stars:{folder_id}:{plan_id}"
             )
-        ]
-    ]
+        ])
 
-    # PayPal Gateway if configured
-    if settings.PAYPAL_CLIENT_ID and settings.PAYPAL_CLIENT_SECRET:
+    # PayPal Gateway if configured and enabled
+    if enabled.get("paypal", True) and settings.PAYPAL_CLIENT_ID and settings.PAYPAL_CLIENT_SECRET:
         buttons.append([
             InlineKeyboardButton(
                 text=f"🅿️ Pay with PayPal (${price_usd} USD)",
@@ -146,12 +155,13 @@ def build_payment_methods_keyboard(folder_id: str, plan_id: str, plan: Dict[str,
             )
         ])
 
-    buttons.append([
-        InlineKeyboardButton(
-            text=f"🪙 Pay with Crypto (${price_usd} USDT / TON)",
-            callback_data=f"pay_crypto:{folder_id}:{plan_id}"
-        )
-    ])
+    if enabled.get("crypto", True):
+        buttons.append([
+            InlineKeyboardButton(
+                text=f"🪙 Pay with Crypto (${price_usd} USDT / TON)",
+                callback_data=f"pay_crypto:{folder_id}:{plan_id}"
+            )
+        ])
 
     buttons.append([
         InlineKeyboardButton(text="🔙 Back to Plans", callback_data=f"fld_view:{folder_id}")

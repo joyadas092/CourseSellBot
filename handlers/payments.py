@@ -371,7 +371,11 @@ async def cb_buy_plan(callback: CallbackQuery):
         "👇 <b>Select your preferred payment method below:</b>"
     )
 
-    markup = build_payment_methods_keyboard(folder_id, plan_id, selected_plan)
+    enabled_methods = await SettingsRepository.get_payment_methods_status()
+    markup = build_payment_methods_keyboard(folder_id, plan_id, selected_plan, enabled_methods=enabled_methods)
+    if len(markup.inline_keyboard) <= 1:
+        await callback.answer("⚠️ All payment methods are currently disabled by admin. Please try later.", show_alert=True)
+        return
 
     msg = callback.message
     if msg.photo:
@@ -395,6 +399,9 @@ async def cb_buy_plan(callback: CallbackQuery):
 
 @router.callback_query(F.data.startswith("pay_upiqr:"))
 async def cb_pay_upiqr(callback: CallbackQuery):
+    if not await SettingsRepository.is_payment_method_enabled("upiqr"):
+        await callback.answer("⚠️ UPI QR payment is currently disabled.", show_alert=True)
+        return
     parts = callback.data.split(":")
     folder_id = parts[1]
     plan_id = parts[2]
@@ -597,6 +604,9 @@ async def cb_pay_cards(callback: CallbackQuery):
 
 @router.callback_query(F.data.startswith("pay_stars:"))
 async def cb_pay_stars(callback: CallbackQuery):
+    if not await SettingsRepository.is_payment_method_enabled("stars"):
+        await callback.answer("⚠️ Telegram Stars payment is currently disabled.", show_alert=True)
+        return
     parts = callback.data.split(":")
     folder_id = parts[1]
     plan_id = parts[2]
@@ -1119,6 +1129,9 @@ async def cb_sim_pay(callback: CallbackQuery):
 
 @router.callback_query(F.data.startswith("pay_paypal:"))
 async def cb_pay_paypal(callback: CallbackQuery):
+    if not await SettingsRepository.is_payment_method_enabled("paypal"):
+        await callback.answer("⚠️ PayPal payment is currently disabled.", show_alert=True)
+        return
     parts = callback.data.split(":")
     folder_id = parts[1]
     plan_id = parts[2]
@@ -1349,6 +1362,9 @@ async def cb_check_paypal(callback: CallbackQuery):
 
 @router.callback_query(F.data.startswith("pay_crypto:"))
 async def cb_pay_crypto(callback: CallbackQuery):
+    if not await SettingsRepository.is_payment_method_enabled("crypto"):
+        await callback.answer("⚠️ Crypto payment is currently disabled.", show_alert=True)
+        return
     parts = callback.data.split(":")
     folder_id = parts[1]
     plan_id = parts[2]

@@ -22,9 +22,32 @@ def build_admin_main_keyboard() -> InlineKeyboardMarkup:
             InlineKeyboardButton(text="⚙️ Bot Header & Settings", callback_data="adm_settings")
         ],
         [
+            InlineKeyboardButton(text="💳 Payment Methods ON/OFF", callback_data="adm_pay_methods"),
             InlineKeyboardButton(text="🧪 Test Payment", callback_data="adm_test_payment")
         ]
     ])
+
+
+def build_admin_payment_methods_keyboard(status: Dict[str, bool]) -> InlineKeyboardMarkup:
+    """Keyboard for toggling the 4 user payment methods ON/OFF."""
+    labels = [
+        ("upiqr", "📱 UPI QR (Razorpay)"),
+        ("stars", "⭐ Telegram Stars"),
+        ("paypal", "🅿️ PayPal"),
+        ("crypto", "🪙 Crypto (USDT / TON)"),
+    ]
+    rows = []
+    for key, name in labels:
+        enabled = status.get(key, True)
+        state_badge = "🟢 ON" if enabled else "🔴 OFF"
+        rows.append([
+            InlineKeyboardButton(
+                text=f"{name} — {state_badge}",
+                callback_data=f"adm_toggle_pay:{key}"
+            )
+        ])
+    rows.append([InlineKeyboardButton(text="🔙 Back to Dashboard", callback_data="adm_main_menu")])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
 def build_admin_join_promo_keyboard(promo_settings: Dict[str, Any]) -> InlineKeyboardMarkup:

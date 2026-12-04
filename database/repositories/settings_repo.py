@@ -83,3 +83,24 @@ class SettingsRepository:
         }
         db_key = key_map.get(field, f"join_promo_{field}")
         return await cls.set_setting(db_key, value)
+
+    @classmethod
+    async def get_payment_methods_status(cls) -> Dict[str, bool]:
+        """Return enabled/disabled status for the 4 payment methods."""
+        return {
+            "upiqr": bool(await cls.get_setting("pay_enabled_upiqr", True)),
+            "stars": bool(await cls.get_setting("pay_enabled_stars", True)),
+            "paypal": bool(await cls.get_setting("pay_enabled_paypal", True)),
+            "crypto": bool(await cls.get_setting("pay_enabled_crypto", True)),
+        }
+
+    @classmethod
+    async def is_payment_method_enabled(cls, method_key: str) -> bool:
+        return bool(await cls.get_setting(f"pay_enabled_{method_key}", True))
+
+    @classmethod
+    async def toggle_payment_method(cls, method_key: str) -> bool:
+        current = await cls.is_payment_method_enabled(method_key)
+        new_val = not current
+        await cls.set_setting(f"pay_enabled_{method_key}", new_val)
+        return new_val
