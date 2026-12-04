@@ -392,6 +392,51 @@ async def cb_adm_toggle_pay(callback: CallbackQuery):
     await callback.answer(f"{method_key.upper()} is now {'ON 🟢' if new_state else 'OFF 🔴'}")
 
 
+@router.message(Command("checkgroups"))
+async def cmd_check_groups(message: Message):
+    """Admin command: fetch live Telegram group/channel names and check duplicates for all courses."""
+    if not is_admin(message.from_user.id):
+        await message.reply("⛔ Unauthorized access.")
+        return
+
+    wait_msg = await message.reply("⏳ <i>Fetching live Telegram group/channel names...</i>")
+    folders = await FolderRepository.get_all_folders(only_active=False)
+    lines = ["📋 <b>Courses & Telegram Group Names</b>\n"]
+    seen_cids = {}
+
+    for idx, f in enumerate(folders, start=1):
+        title = html.escape(f.get("title", "Course"))
+        fid = f.get("folder_id", "")
+        active_badge = "🟢" if f.get("is_active", True) else "🔴"
+        if f.get("is_combo"):
+            lines.append(f"{idx}. {active_badge} <b>{title}</b> (<code>{fid}</code>)\n   🎁 <i>Combo Plan ({len(f.get('combo_folder_ids', []))} courses)</i>")
+            continue
+
+        cid = f.get("target_chat_id")
+        if not cid or int(cid) in (0, -1000000000000):
+            lines.append(f"{idx}. {active_badge} <b>{title}</b> (<code>{fid}</code>)\n   ⚠️ <i>No Target Chat ID set</i>")
+            continue
+
+        cid_int = int(cid)
+        seen_cids.setdefault(cid_int, []).append(title)
+        try:
+            chat = await message.bot.get_chat(cid_int)
+            cname = html.escape(getattr(chat, "title", None) or getattr(chat, "full_name", None) or str(cid_int))
+            lines.append(f"{idx}. {active_badge} <b>{title}</b>\n   📢 Group: <b>{cname}</b> (<code>{cid_int}</code>)")
+        except Exception as e:
+            lines.append(f"{idx}. {active_badge} <b>{title}</b>\n   ❌ <code>{cid_int}</code> — {html.escape(str(e)[:80])}")
+
+    dups = {cid: titles for cid, titles in seen_cids.items() if len(titles) > 1}
+    if dups:
+        lines.append("\n⚠️ <b>Duplicates Found:</b>")
+        for cid, titles in dups.items():
+            lines.append(f"• <code>{cid}</code> → {', '.join(titles)}")
+    else:
+        lines.append("\n✅ <b>No duplicate chat IDs!</b>")
+
+    await wait_msg.edit_text("\n".join(lines))
+
+
 @router.message(Command("resetdemo"))
 async def cmd_reset_demo(message: Message):
     """Admin command to reset lifetime demo for a user: /resetdemo <user_id>"""

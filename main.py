@@ -222,6 +222,7 @@ async def main():
         BotCommand(command="broadcast", description="Broadcast message to users"),
         BotCommand(command="testpay", description="Simulate a payment (zero cost)"),
         BotCommand(command="resetdemo", description="Reset user demo trial"),
+        BotCommand(command="checkgroups", description="Fetch all course group names & duplicates"),
     ]
     try:
         await bot.set_my_commands(user_commands, scope=BotCommandScopeDefault())
