@@ -14,6 +14,15 @@ from services.invite_service import InviteService
 logger = logging.getLogger(__name__)
 
 router = Router(name="join_request_router")
+_cached_bot_username: str | None = None
+
+
+async def _get_bot_username(bot: Bot) -> str:
+    global _cached_bot_username
+    if not _cached_bot_username:
+        bot_user = await bot.get_me()
+        _cached_bot_username = bot_user.username or settings.BOT_USERNAME
+    return _cached_bot_username
 
 
 async def _deliver_promo_dm(
@@ -29,8 +38,7 @@ async def _deliver_promo_dm(
         await asyncio.sleep(delay_seconds)
 
     try:
-        bot_user = await bot.get_me()
-        bot_username = bot_user.username or settings.BOT_USERNAME
+        bot_username = await _get_bot_username(bot)
 
         user_name = html.escape(user_first_name or "Friend")
         raw_text = promo_settings.get("text", "")
@@ -132,17 +140,27 @@ async def on_chat_join_request(request: ChatJoinRequest):
 
         target_dm_id = getattr(request, "user_chat_id", None) or user_id
 
-        # Dispatch async background task for delayed/instant DM delivery
-        asyncio.create_task(
-            _deliver_promo_dm(
+        if delay_seconds <= 0:
+            # Send immediately without task-scheduling delay so DM succeeds before any other bot approves
+            await _deliver_promo_dm(
                 bot=bot,
                 user_id=target_dm_id,
                 user_first_name=from_user.first_name,
                 channel_title=channel_title,
                 promo_settings=promo_settings,
-                delay_seconds=delay_seconds
+                delay_seconds=0
             )
-        )
+        else:
+            asyncio.create_task(
+                _deliver_promo_dm(
+                    bot=bot,
+                    user_id=target_dm_id,
+                    user_first_name=from_user.first_name,
+                    channel_title=channel_title,
+                    promo_settings=promo_settings,
+                    delay_seconds=delay_seconds
+                )
+            )
 
     except Exception as e:
         logger.error(f"Error handling chat join request for chat {chat_id}: {e}", exc_info=True)
