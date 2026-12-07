@@ -165,6 +165,10 @@ async def main():
         )
         sys.exit(1)
 
+    # Start Web Server immediately so Render health check binds $PORT without timeout
+    web_server_task = asyncio.create_task(run_web_server())
+    logger.info(f"🌐 Web server listening on {settings.WEB_HOST}:{settings.PORT} for Render healthcheck")
+
     # 1. Connect MongoDB
     await DatabaseManager.connect()
 
@@ -235,10 +239,6 @@ async def main():
         logger.warning(f"Failed to register bot commands: {e}")
 
     await bot.delete_webhook(drop_pending_updates=True)
-
-    # 7. Start Web Server for Render Health Check
-    web_server_task = asyncio.create_task(run_web_server())
-    logger.info(f"🌐 Web server listening on {settings.WEB_HOST}:{settings.PORT} for Render healthcheck")
 
     try:
         await dp.start_polling(bot, allowed_updates=dp.resolve_used_update_types())
