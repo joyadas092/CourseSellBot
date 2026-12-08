@@ -10,6 +10,7 @@ from aiogram.filters import Command
 from aiogram.types import Message, InlineKeyboardMarkup, InlineKeyboardButton
 
 from config import settings
+from database.repositories.folder_repo import FolderRepository
 from database.repositories.subscription_repo import SubscriptionRepository
 
 logger = logging.getLogger(__name__)
@@ -201,12 +202,23 @@ async def _handle_send_random_file(message: Message):
         )
         return
 
-    # Map valid chat_id -> group/course name
+    # Map valid chat_id -> group/course name (prefer latest target_chat_id from FolderRepository)
+    folders = await FolderRepository.get_all_folders(only_active=False)
+    folder_chat_map = {
+        f["folder_id"]: int(f["target_chat_id"])
+        for f in folders
+        if f.get("folder_id") and f.get("target_chat_id")
+    }
+
     chat_names: dict[int, str] = {}
     for sub in active_subs:
-        cid = sub.get("target_chat_id")
-        if cid and int(cid) != -1000000000000:
-            chat_names[int(cid)] = sub.get("folder_title") or "Course Group"
+        fid = sub.get("folder_id")
+        cid = folder_chat_map.get(fid) or sub.get("target_chat_id")
+        if cid and int(cid) not in (0, -1000000000000):
+            cid_int = int(cid)
+            if cid_int > 0:
+                cid_int = int(f"-100{cid_int}")
+            chat_names[cid_int] = sub.get("folder_title") or "Course Group"
 
     if not chat_names:
         await message.reply(
