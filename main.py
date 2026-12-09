@@ -20,6 +20,7 @@ from config import settings
 from database.connection import DatabaseManager
 from database.repositories.folder_repo import FolderRepository
 from services.expiry_service import ExpiryService
+from handlers.payments import sync_recent_pending_razorpay_payments
 from handlers import (
     user_start_router,
     payments_router,
@@ -227,6 +228,7 @@ async def main():
         BotCommand(command="testpay", description="Simulate a payment (zero cost)"),
         BotCommand(command="resetdemo", description="Reset user demo trial"),
         BotCommand(command="checkgroups", description="Fetch all course group names & duplicates"),
+        BotCommand(command="syncpending", description="Recover any paid pending Razorpay orders"),
     ]
     try:
         await bot.set_my_commands(user_commands, scope=BotCommandScopeDefault())
@@ -239,6 +241,9 @@ async def main():
         logger.warning(f"Failed to register bot commands: {e}")
 
     await bot.delete_webhook(drop_pending_updates=True)
+
+    # Recover any paid Razorpay orders missed during downtime or forgotten 'I Have Paid' taps
+    asyncio.create_task(sync_recent_pending_razorpay_payments(bot=bot, days_back=7))
 
     try:
         await dp.start_polling(bot, allowed_updates=dp.resolve_used_update_types())

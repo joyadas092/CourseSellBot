@@ -6,7 +6,7 @@ import random
 import string
 import time
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 from aiogram import Router, F, Bot
 from aiogram.filters import Command
 from aiogram.types import (
@@ -490,6 +490,7 @@ async def cb_pay_upiqr(callback: CallbackQuery):
             pay_ref=pay_ref,
             delay_seconds=PAYMENT_SESSION_TTL_SECONDS
         )
+        asyncio.create_task(_auto_poll_razorpay_payment(callback.bot, pay_ref))
 
         await status_msg.delete()
     except Exception as e:
@@ -588,6 +589,7 @@ async def cb_pay_cards(callback: CallbackQuery):
             pay_ref=pay_ref,
             delay_seconds=PAYMENT_SESSION_TTL_SECONDS
         )
+        asyncio.create_task(_auto_poll_razorpay_payment(callback.bot, pay_ref))
 
         await status_msg.delete()
     except Exception as e:
@@ -704,54 +706,46 @@ async def process_successful_payment(message: Message):
 # Verification & Subscription Activation Logic
 # ==========================================
 
-@router.callback_query(F.data.startswith("checkpay:"))
-async def cb_checkpay(callback: CallbackQuery):
-    pay_ref = callback.data.split(":", 1)[1].strip()
-    user_id = callback.from_user.id
-
-    # 1. Debounce rapid double-clicks (prevent concurrent duplicate processing)
+async def _verify_and_fulfill_razorpay(
+    bot: Bot,
+    pay_ref: str,
+    full_name: str = None,
+    username: str = None,
+    ignore_expiry: bool = False
+) -> str:
+    """
+    Atomically verify a Razorpay UPI-QR or Payment Link and fulfill access if paid.
+    Returns one of: 'paid', 'already_paid', 'duplicate', 'expired', 'not_paid', 'not_found', 'in_flight'.
+    """
     if pay_ref in _in_flight_verifications:
-        await callback.answer("⏳ Verification in progress, please wait...", show_alert=True)
-        return
+        return "in_flight"
 
     _in_flight_verifications.add(pay_ref)
     try:
+        payment = await PaymentRepository.get_by_ref(pay_ref)
+        if not payment:
+            return "not_found"
+
+        user_id = int(payment["user_id"])
         async with _get_user_lock(user_id):
             payment = await PaymentRepository.get_by_ref(pay_ref)
             if not payment:
-                await callback.answer("Payment session not found.", show_alert=True)
-                return
+                return "not_found"
 
-            # If already paid (processed earlier or by webhook), delete post and exit
             if payment.get("status") == "paid":
-                await PaymentService.delete_payment_post_now(callback.bot, pay_ref)
-                try:
-                    await callback.message.delete()
-                except Exception:
-                    pass
-                await callback.answer("✅ Payment already confirmed and activated!", show_alert=True)
-                return
+                await PaymentService.delete_payment_post_now(bot, pay_ref)
+                return "already_paid"
 
             metadata = payment.get("metadata", {})
-            expires_at = metadata.get("expires_at", 0)
-            if expires_at and time.time() > expires_at:
-                await PaymentService.delete_payment_post_now(callback.bot, pay_ref)
-                try:
-                    await callback.message.delete()
-                except Exception:
-                    pass
-                await callback.answer("⌛ Payment session expired. Please start over from /start.", show_alert=True)
-                return
-
-            await callback.answer("🔄 Checking payment status with gateway...", show_alert=False)
-
             qr_code_id = metadata.get("qr_code_id", "")
             payment_link_id = metadata.get("payment_link_id", "")
             folder_id = payment["folder_id"]
             plan_id = payment["plan_id"]
 
             folder = await FolderRepository.get_folder(folder_id)
-            plan = next((p for p in folder.get("plans", []) if p.get("plan_id") == plan_id), {}) if folder else {}
+            if not folder:
+                return "not_found"
+            plan = next((p for p in folder.get("plans", []) if p.get("plan_id") == plan_id), {})
 
             is_paid = False
             payment_id = ""
@@ -760,9 +754,13 @@ async def cb_checkpay(callback: CallbackQuery):
                 if qr_code_id:
                     qr_data = await PaymentService.get_razorpay_qr(qr_code_id)
                     received = int(qr_data.get("payments_amount_received") or 0)
-                    payments_count = int(qr_data.get("payments_count") or 0)
+                    payments_count = int(
+                        qr_data.get("payments_count_received")
+                        or qr_data.get("payments_count")
+                        or 0
+                    )
                     expected = int(round(payment["amount"] * 100))
-                    if received >= expected or payments_count > 0:
+                    if received >= expected or (payments_count > 0 and received > 0):
                         is_paid = True
                         payments = qr_data.get("payments") or []
                         if isinstance(payments, list) and payments:
@@ -774,47 +772,31 @@ async def cb_checkpay(callback: CallbackQuery):
                         is_paid = True
                         payment_id = link_data.get("payment_id") or ""
             except Exception as e:
-                logger.error(f"Error checking Razorpay payment: {e}")
+                logger.error(f"Error checking Razorpay payment ({pay_ref}): {e}")
 
             if not is_paid:
-                await callback.message.reply(
-                    "❌ <b>Payment not detected yet.</b>\n\n"
-                    "Please ensure you completed payment in your UPI app, wait 5-10 seconds, then tap <b>✅ I Have Paid</b> again.\n\n"
-                    f"If money was deducted from your bank, please contact @{settings.SUPPORT_USERNAME}."
-                )
-                return
+                expires_at = metadata.get("expires_at", 0)
+                if not ignore_expiry and expires_at and time.time() > expires_at:
+                    await PaymentService.delete_payment_post_now(bot, pay_ref)
+                    return "expired"
+                return "not_paid"
 
-            # Dedup check against duplicate gateway payment fulfillment
             if payment_id and await PaymentRepository.is_payment_id_already_fulfilled(payment_id, exclude_pay_ref=pay_ref):
-                await PaymentService.delete_payment_post_now(callback.bot, pay_ref)
-                try:
-                    await callback.message.delete()
-                except Exception:
-                    pass
-                await callback.answer("⚠️ This transaction was already fulfilled on another session.", show_alert=True)
-                return
+                await PaymentService.delete_payment_post_now(bot, pay_ref)
+                return "duplicate"
 
-            # Atomic claim session (prevents race condition & double validity grant)
             claimed = await PaymentRepository.claim_payment_session(
                 pay_ref=pay_ref,
                 payment_id=payment_id or f"rzp_{uuid.uuid4().hex[:8]}",
                 gateway=payment.get("gateway", "razorpay_upiqr")
             )
 
-            # Immediately delete QR code / payment link post from chat so no duplicate taps can happen
-            await PaymentService.delete_payment_post_now(callback.bot, pay_ref)
-            try:
-                await callback.message.delete()
-            except Exception:
-                pass
-
+            await PaymentService.delete_payment_post_now(bot, pay_ref)
             if not claimed:
-                await callback.answer("✅ Payment already processed!", show_alert=True)
-                return
+                return "already_paid"
 
-            # Activate access and deliver secure single-use invite link
             await activate_access_for_user(
-                bot=callback.bot,
+                bot=bot,
                 user_id=user_id,
                 folder=folder,
                 plan=plan,
@@ -822,11 +804,113 @@ async def cb_checkpay(callback: CallbackQuery):
                 currency=payment.get("currency", "INR"),
                 gateway="Razorpay UPI",
                 pay_ref=pay_ref,
-                username=callback.from_user.username,
-                full_name=callback.from_user.full_name
+                username=username or payment.get("username"),
+                full_name=full_name
             )
+            return "paid"
     finally:
         _in_flight_verifications.discard(pay_ref)
+
+
+async def _auto_poll_razorpay_payment(bot: Bot, pay_ref: str) -> None:
+    """
+    Background auto-poller for Razorpay UPI QR / Links:
+    checks every 10s for up to ~15.5 minutes so users get their link automatically
+    even if they forget to tap 'I Have Paid'.
+    """
+    try:
+        for _ in range(93):
+            await asyncio.sleep(10)
+            payment = await PaymentRepository.get_by_ref(pay_ref)
+            if not payment or payment.get("status") != "pending":
+                return
+            status = await _verify_and_fulfill_razorpay(bot, pay_ref, ignore_expiry=True)
+            if status in ("paid", "already_paid", "duplicate", "not_found"):
+                return
+    except asyncio.CancelledError:
+        pass
+    except Exception as e:
+        logger.debug(f"Auto-poll error for {pay_ref}: {e}")
+
+
+async def sync_recent_pending_razorpay_payments(bot: Bot, days_back: int = 7) -> int:
+    """Recover any pending Razorpay QR/Link payments from the last N days that were actually paid."""
+    try:
+        col = PaymentRepository._collection()
+        cutoff = datetime.now(timezone.utc) - timedelta(days=days_back)
+        pending = await col.find({
+            "gateway": {"$in": ["razorpay_upiqr", "razorpay_link"]},
+            "status": "pending",
+            "created_at": {"$gte": cutoff}
+        }).to_list(length=200)
+
+        fulfilled = 0
+        for p in pending:
+            pay_ref = p.get("pay_ref")
+            if not pay_ref:
+                continue
+            res = await _verify_and_fulfill_razorpay(bot, pay_ref, ignore_expiry=True)
+            if res == "paid":
+                fulfilled += 1
+        if fulfilled:
+            logger.info(f"Recovered and fulfilled {fulfilled} pending Razorpay payment(s).")
+        return fulfilled
+    except Exception as e:
+        logger.warning(f"Error syncing pending Razorpay payments: {e}")
+        return 0
+
+
+@router.message(Command("syncpending"))
+async def cmd_sync_pending(message: Message):
+    """Admin command: check recent pending Razorpay payments and fulfill any paid ones."""
+    if not message.from_user or message.from_user.id not in settings.ADMIN_IDS:
+        await message.reply("⛔ Unauthorized.")
+        return
+    wait_msg = await message.reply("🔄 <i>Checking recent pending Razorpay payments...</i>")
+    count = await sync_recent_pending_razorpay_payments(message.bot, days_back=7)
+    await wait_msg.edit_text(f"✅ <b>Sync Complete!</b> Fulfilled <b>{count}</b> missed paid payment(s).")
+
+
+@router.callback_query(F.data.startswith("checkpay:"))
+async def cb_checkpay(callback: CallbackQuery):
+    pay_ref = callback.data.split(":", 1)[1].strip()
+    await callback.answer("🔄 Checking payment status with gateway...", show_alert=False)
+
+    res = await _verify_and_fulfill_razorpay(
+        bot=callback.bot,
+        pay_ref=pay_ref,
+        full_name=callback.from_user.full_name,
+        username=callback.from_user.username,
+        ignore_expiry=False
+    )
+
+    if res == "in_flight":
+        await callback.answer("⏳ Verification in progress, please wait...", show_alert=True)
+    elif res == "not_found":
+        await callback.answer("Payment session not found.", show_alert=True)
+    elif res in ("already_paid", "paid"):
+        try:
+            await callback.message.delete()
+        except Exception:
+            pass
+    elif res == "expired":
+        try:
+            await callback.message.delete()
+        except Exception:
+            pass
+        await callback.answer("⌛ Payment session expired. Please start over from /start.", show_alert=True)
+    elif res == "duplicate":
+        try:
+            await callback.message.delete()
+        except Exception:
+            pass
+        await callback.answer("⚠️ This transaction was already fulfilled on another session.", show_alert=True)
+    else:
+        await callback.message.reply(
+            "❌ <b>Payment not detected yet.</b>\n\n"
+            "Please ensure you completed payment in your UPI app, wait 5-10 seconds, then tap <b>✅ I Have Paid</b> again.\n\n"
+            f"If money was deducted from your bank, please contact @{settings.SUPPORT_USERNAME}."
+        )
 
 
 @router.callback_query(F.data.startswith("cancelpay:"))
