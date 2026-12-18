@@ -229,6 +229,7 @@ async def main():
         BotCommand(command="resetdemo", description="Reset user demo trial"),
         BotCommand(command="checkgroups", description="Fetch all course group names & duplicates"),
         BotCommand(command="syncpending", description="Recover any paid pending Razorpay orders"),
+        BotCommand(command="relink", description="Unban & send fresh invite link to a user"),
     ]
     try:
         await bot.set_my_commands(user_commands, scope=BotCommandScopeDefault())

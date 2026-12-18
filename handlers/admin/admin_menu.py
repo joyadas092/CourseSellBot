@@ -12,6 +12,7 @@ from database.repositories.subscription_repo import SubscriptionRepository
 from database.repositories.payment_repo import PaymentRepository
 from database.repositories.user_repo import UserRepository
 from database.repositories.settings_repo import SettingsRepository
+from services.invite_service import InviteService
 from keyboards.admin_kb import (
     build_admin_main_keyboard,
     build_admin_join_promo_keyboard,
@@ -435,6 +436,86 @@ async def cmd_check_groups(message: Message):
         lines.append("\n✅ <b>No duplicate chat IDs!</b>")
 
     await wait_msg.edit_text("\n".join(lines))
+
+
+@router.message(Command("relink"))
+async def cmd_relink_user(message: Message):
+    """
+    Admin command: /relink <user_id>
+    Unbans the user if needed, generates fresh invite links for all their active
+    (non-expired) subscriptions, and sends the links to both user DM and admin.
+    """
+    if not is_admin(message.from_user.id):
+        await message.reply("⛔ Unauthorized access.")
+        return
+
+    parts = (message.text or "").strip().split()
+    if len(parts) < 2 or not parts[1].isdigit():
+        await message.reply("ℹ️ Usage: <code>/relink &lt;user_id&gt;</code>\nExample: <code>/relink 6687321278</code>")
+        return
+
+    target_uid = int(parts[1])
+    active_subs = await SubscriptionRepository.get_user_active_subscriptions(target_uid)
+    if not active_subs:
+        await message.reply(f"❌ User <code>{target_uid}</code> has no active subscriptions.")
+        return
+
+    wait_msg = await message.reply(f"🔄 <i>Unbanning & generating fresh invite link(s) for</i> <code>{target_uid}</code>...")
+    new_links = []
+    errors = []
+
+    for sub in active_subs:
+        cid = sub.get("target_chat_id")
+        sub_id = sub.get("subscription_id")
+        title = sub.get("folder_title") or "Course"
+        if not cid or int(cid) in (0, -1000000000000):
+            continue
+        try:
+            await SubscriptionRepository._collection().update_one(
+                {"subscription_id": sub_id},
+                {"$set": {"invite_used": False}}
+            )
+            link = await InviteService.generate_user_invite_link(
+                bot=message.bot,
+                chat_id=int(cid),
+                user_id=target_uid,
+                subscription_id=sub_id
+            )
+            new_links.append((title, link))
+        except Exception as e:
+            errors.append(f"{title}: {e}")
+
+    if not new_links:
+        await wait_msg.edit_text("❌ Could not generate links:\n" + "\n".join(errors))
+        return
+
+    kb = InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text=f"🚀 Join {t[:28]}", url=lnk)] for t, lnk in new_links
+    ])
+    links_txt = "\n".join(f"• <b>{html.escape(t)}:</b> {lnk}" for t, lnk in new_links)
+
+    dm_status = "✅ Sent to user DM"
+    try:
+        await message.bot.send_message(
+            chat_id=target_uid,
+            text=(
+                "🔗 <b>Fresh Access Link(s) Ready!</b>\n\n"
+                f"{links_txt}\n\n"
+                "👇 Tap the button below to join immediately:"
+            ),
+            reply_markup=kb,
+            disable_web_page_preview=True
+        )
+    except Exception as e:
+        dm_status = f"⚠️ Could not DM user ({e}) — forward link manually"
+
+    err_block = ("\n\n⚠️ <b>Errors:</b>\n" + "\n".join(errors)) if errors else ""
+    await wait_msg.edit_text(
+        f"✅ <b>Relink Complete for</b> <code>{target_uid}</code>\n"
+        f"📩 <b>DM Status:</b> {dm_status}\n\n"
+        f"{links_txt}{err_block}",
+        disable_web_page_preview=True
+    )
 
 
 @router.message(Command("resetdemo"))

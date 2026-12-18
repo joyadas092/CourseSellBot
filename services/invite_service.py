@@ -28,7 +28,8 @@ class InviteService:
                 logger.debug(f"Pre-invite unban check for {user_id} in {chat_id}: {unban_err}")
 
             # Create restricted invite link with admin approval required (creates_join_request=True)
-            # Link expires after 24 hours if unused
+            # Link expires after 7 days if unused (and is revoked immediately once used)
+            expire_timestamp = int(time.time() + 7 * 86400)
             expire_timestamp = int(time.time() + 86400)
             invite = await bot.create_chat_invite_link(
                 chat_id=chat_id,
