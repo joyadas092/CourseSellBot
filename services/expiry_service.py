@@ -61,11 +61,12 @@ class ExpiryService:
             # 1. Plan Expired: Remove user from channel/group and notify
             if time_diff <= 0:
                 logger.info(f"Subscription {sub_id} for user {user_id} expired. Removing from chat {chat_id}")
-                # Remove user from group/channel (ban then unban)
+                # Remove user from group/channel (ban then unban so they can rejoin if they renew)
                 if chat_id:
                     try:
                         await bot.ban_chat_member(chat_id=chat_id, user_id=user_id)
-                        await bot.unban_chat_member(chat_id=chat_id, user_id=user_id)
+                        await asyncio.sleep(0.5)
+                        await bot.unban_chat_member(chat_id=chat_id, user_id=user_id, only_if_banned=True)
                         logger.info(f"Successfully removed user {user_id} from chat {chat_id}")
                     except Exception as e:
                         logger.warning(f"Could not remove user {user_id} from chat {chat_id}: {e}")
@@ -73,11 +74,10 @@ class ExpiryService:
                 # Mark subscription as expired
                 await SubscriptionRepository.mark_expired(sub_id)
 
-                # Send expiry notification to user
+                # Send expiry notification to user (no Support button to avoid support spam)
                 if is_demo:
                     renew_kb = InlineKeyboardMarkup(inline_keyboard=[
-                        [InlineKeyboardButton(text="💎 View Paid Plans", callback_data=f"fld_view:{folder_id}")],
-                        [InlineKeyboardButton(text="💬 Support", url=f"https://t.me/{settings.SUPPORT_USERNAME}")]
+                        [InlineKeyboardButton(text="💎 View Paid Plans", callback_data=f"fld_view:{folder_id}")]
                     ])
                     msg_text = (
                         f"⌛ <b>Free Demo Trial Ended!</b>\n\n"
@@ -87,8 +87,7 @@ class ExpiryService:
                     )
                 else:
                     renew_kb = InlineKeyboardMarkup(inline_keyboard=[
-                        [InlineKeyboardButton(text="🔄 Renew Subscription", callback_data=f"fld_view:{folder_id}")],
-                        [InlineKeyboardButton(text="💬 Support", url=f"https://t.me/{settings.SUPPORT_USERNAME}")]
+                        [InlineKeyboardButton(text="🔄 Renew Subscription", callback_data=f"fld_view:{folder_id}")]
                     ])
                     msg_text = (
                         f"❌ <b>Subscription Expired!</b>\n\n"
@@ -143,8 +142,7 @@ class ExpiryService:
             elif time_diff <= 7200:
                 if not reminders.get("2h"):
                     renew_kb = InlineKeyboardMarkup(inline_keyboard=[
-                        [InlineKeyboardButton(text="⚡ Renew Access Now", callback_data=f"fld_view:{folder_id}")],
-                        [InlineKeyboardButton(text="💬 Support", url=f"https://t.me/{settings.SUPPORT_USERNAME}")]
+                        [InlineKeyboardButton(text="⚡ Renew Access Now", callback_data=f"fld_view:{folder_id}")]
                     ])
                     try:
                         await bot.send_message(
@@ -164,8 +162,7 @@ class ExpiryService:
             elif time_diff <= 86400:
                 if not reminders.get("24h"):
                     renew_kb = InlineKeyboardMarkup(inline_keyboard=[
-                        [InlineKeyboardButton(text="🔄 Renew Access", callback_data=f"fld_view:{folder_id}")],
-                        [InlineKeyboardButton(text="💬 Support", url=f"https://t.me/{settings.SUPPORT_USERNAME}")]
+                        [InlineKeyboardButton(text="🔄 Renew Access", callback_data=f"fld_view:{folder_id}")]
                     ])
                     try:
                         await bot.send_message(
@@ -185,8 +182,7 @@ class ExpiryService:
             elif time_diff <= 3 * 86400:
                 if not reminders.get("72h"):
                     renew_kb = InlineKeyboardMarkup(inline_keyboard=[
-                        [InlineKeyboardButton(text="🔄 Renew Early", callback_data=f"fld_view:{folder_id}")],
-                        [InlineKeyboardButton(text="💬 Support", url=f"https://t.me/{settings.SUPPORT_USERNAME}")]
+                        [InlineKeyboardButton(text="🔄 Renew Early", callback_data=f"fld_view:{folder_id}")]
                     ])
                     try:
                         await bot.send_message(
@@ -224,7 +220,8 @@ class ExpiryService:
             if chat_id:
                 try:
                     await bot.ban_chat_member(chat_id=chat_id, user_id=user_id)
-                    await bot.unban_chat_member(chat_id=chat_id, user_id=user_id)
+                    await asyncio.sleep(0.5)
+                    await bot.unban_chat_member(chat_id=chat_id, user_id=user_id, only_if_banned=True)
                     logger.info(f"Demo user {user_id} removed from chat {chat_id}")
                 except Exception as e:
                     logger.warning(f"Could not remove demo user {user_id}: {e}")
@@ -232,8 +229,7 @@ class ExpiryService:
             await SubscriptionRepository.mark_expired(sub_id)
 
             renew_kb = InlineKeyboardMarkup(inline_keyboard=[
-                [InlineKeyboardButton(text="💎 View Paid Plans", callback_data=f"fld_view:{folder_id}")],
-                [InlineKeyboardButton(text="💬 Support", url=f"https://t.me/{settings.SUPPORT_USERNAME}")]
+                [InlineKeyboardButton(text="💎 View Paid Plans", callback_data=f"fld_view:{folder_id}")]
             ])
 
             try:

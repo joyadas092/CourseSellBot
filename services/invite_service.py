@@ -21,6 +21,12 @@ class InviteService:
         This forces Telegram to route the join request through our bot's verification handler.
         """
         try:
+            # Ensure user is not stuck on the group's ban list from a prior demo/expired plan
+            try:
+                await bot.unban_chat_member(chat_id=chat_id, user_id=user_id, only_if_banned=True)
+            except Exception as unban_err:
+                logger.debug(f"Pre-invite unban check for {user_id} in {chat_id}: {unban_err}")
+
             # Create restricted invite link with admin approval required (creates_join_request=True)
             # Link expires after 24 hours if unused
             expire_timestamp = int(time.time() + 86400)
@@ -89,6 +95,10 @@ class InviteService:
         # Case B: LEGITIMATE BUYER MATCH!
         if intruder_id == expected_user_id:
             logger.info(f"Approving legitimate subscriber {expected_user_id} for {folder_title}")
+            try:
+                await bot.unban_chat_member(chat_id=chat_id, user_id=intruder_id, only_if_banned=True)
+            except Exception:
+                pass
             try:
                 # 1. Approve user into the group/channel
                 await bot.approve_chat_join_request(chat_id=chat_id, user_id=intruder_id)

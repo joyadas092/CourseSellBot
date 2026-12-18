@@ -56,8 +56,7 @@ def build_catalog_keyboard(folders: List[Dict[str, Any]]) -> InlineKeyboardMarku
 
     # Footer navigation buttons
     keyboard.append([
-        InlineKeyboardButton(text="👤 My Subscriptions", callback_data="my_subscriptions"),
-        InlineKeyboardButton(text="💬 Support", url=f"https://t.me/{settings.SUPPORT_USERNAME}")
+        InlineKeyboardButton(text="👤 My Subscriptions", callback_data="my_subscriptions")
     ])
 
     return InlineKeyboardMarkup(inline_keyboard=keyboard)
@@ -101,12 +100,8 @@ def build_folder_details_keyboard(folder: Dict[str, Any], has_used_demo: bool = 
 
     # Optional Demo Link button
     demo_url = folder.get("demo_url")
-    extra_row: List[InlineKeyboardButton] = []
     if demo_url:
-        extra_row.append(InlineKeyboardButton(text="🎬 Watch Demo", url=demo_url))
-
-    extra_row.append(InlineKeyboardButton(text="💬 Support", url=f"https://t.me/{settings.SUPPORT_USERNAME}"))
-    keyboard.append(extra_row)
+        keyboard.append([InlineKeyboardButton(text="🎬 Watch Demo", url=demo_url)])
 
     # Back to catalog button
     keyboard.append([
